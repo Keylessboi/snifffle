@@ -66,7 +66,9 @@ export async function runResearch(options: ResearchOptions): Promise<ResearchRep
     round = await runRound({
       repo: options.repo, task: researchPrompt(options.task), agents: 1, agent: RESEARCH_AGENT,
       model: options.model, ...(options.effort ? { effort: options.effort } : {}),
-      verify: null, allowShell: false, timeoutMs: options.timeoutMs,
+      // Unattended runs cannot answer permission questions, so the researcher's allowed web tools would stall.
+      // --auto approves only what its agent file does not deny; edits, shell and subagents stay denied.
+      verify: null, allowShell: true, timeoutMs: options.timeoutMs,
       ...(options.launcher ? { launcher: options.launcher } : {}),
       ...(options.inputs ? { inputs: options.inputs } : {}),
       ...(options.fixedMounts ? { fixedMounts: options.fixedMounts } : {}),
