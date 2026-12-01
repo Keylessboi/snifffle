@@ -73,6 +73,17 @@ test("a later round continues from the failed attempt instead of starting over",
   assert.equal(result.stopped, "verified")
 })
 
+test("parallel agents split the remaining task cap, since they cannot see each other's spending", async () => {
+  const caps: number[] = []
+  const agent: Launcher = async (command, args, opts) => {
+    if (command === "sh") return launch(command, args, opts)
+    caps.push(Number(opts.env.GODMODE_TASK_CAP_USD))
+    return { code: 0, timedOut: false, stdout: "", stderr: "" }
+  }
+  await solve(options(agent, { startLevel: 3, maxRounds: 1, taskCapPercent: 1 }))
+  assert.deepEqual(caps, [0.5, 0.5])
+})
+
 test("an exhausted budget starts no agents", async () => {
   const base = options(writer(() => "1\n"))
   base.budget.verdict = async () => ({ maxLevel: 0, allowPaid: false, reason: "limit", source: "ledger" })

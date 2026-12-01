@@ -113,8 +113,9 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       ...(options.allowBinary ? { allowBinary: true } : {}),
       onLedger: (entries) => { for (const e of entries) budget.record?.(e.sessionID, e.model, e.tokens, e.atMs, e.requestId) },
       ...(options.sandbox ? { sandbox: true, sandboxReadOnly: options.sandboxReadOnly ?? [], verifyReadOnly: options.verifyReadOnly ?? [] } : {}),
-      // The plugin enforces what is left of the cap while the agents are still running.
-      ...(options.paid ? { agentEnv: { GODMODE_TASK_CAP_USD: String(capUsd(decision.level) - cost), GODMODE_TASK_SINCE: String(roundStarted) } } : {}),
+      // The plugin enforces what is left of the cap while the agents are still running. Each agent has a
+      // private ledger and cannot see its peers' spending, so each gets an equal share.
+      ...(options.paid ? { agentEnv: { GODMODE_TASK_CAP_USD: String((capUsd(decision.level) - cost) / agents), GODMODE_TASK_SINCE: String(roundStarted) } } : {}),
     })
     rounds.push({ decision, result })
     logged.push({
