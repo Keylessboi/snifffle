@@ -1,7 +1,7 @@
 // A throwaway OpenCode profile for one agent. The agent never sees the owner's OpenCode data, server
 // password, session history or refresh token: only a copy of the sign-in's access token.
 import { execFile, execFileSync } from "node:child_process"
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs"
+import { chmodSync, existsSync, writeFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -70,6 +70,9 @@ async function build(root: string, state: string, opencodeBin: string): Promise<
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true, mode: 0o700 })
   chmodSync(root, 0o700)
   install(join(dirs.config!, "opencode"))
+  // OpenCode's search tool needs a provider key or an interactive choice, which an unattended run cannot give,
+  // so it is turned off; agents search by fetching keyless search pages instead (see gm-researcher).
+  writeFileSync(join(dirs.config!, "opencode", "opencode.jsonc"), JSON.stringify({ $schema: "https://opencode.ai/config.json", websearch: false }, null, 2))
   const env = {
     XDG_CONFIG_HOME: dirs.config!, XDG_DATA_HOME: dirs.data!, XDG_STATE_HOME: dirs.state!, XDG_CACHE_HOME: dirs.cache!,
     OPENCODE_DISABLE_AUTOUPDATE: "1",
