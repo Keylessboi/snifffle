@@ -103,7 +103,7 @@ const READER = join(dirname(fileURLToPath(import.meta.url)), "read-ledger.ts")
 const LEDGER_LIMIT_BYTES = 64 * 1024 * 1024
 
 /** The ledger an agent wrote is untrusted: only token counts are taken, and the host re-prices them. */
-export function readAgentLedger(profile: Pick<AgentProfile, "state">, since: number, timeoutMs = 10_000): LedgerEntry[] {
+export function readAgentLedger(profile: Pick<AgentProfile, "state">, since: number, timeoutMs = 60_000): LedgerEntry[] {
   const path = join(profile.state, "budget.sqlite")
   const directory = lstatSync(profile.state, { throwIfNoEntry: false })
   if (!directory?.isDirectory()) return []

@@ -37,7 +37,7 @@ const HELP = `gm <command>
                             check a saved patch again without calling any model
   check-checker --repo DIR --verify CMD --good PATCH [--bad PATCH]...
                              test the check on known patches before paying for a model round
-  trial --tasks FILE.json --model provider/id [--repeats N] [--label TEXT] [--allow-shell] [--no-sandbox]
+  trial --tasks FILE.json --model provider/id [--repeats N] [--label TEXT] [--allow-shell] [--research on] [--no-sandbox]
                              one fixed-model round per task and repeat; no escalation, no patches
   runs                      recent runs
   explain <id>              why a run did what it did, and what it cost
@@ -174,6 +174,8 @@ async function main() {
           tasksFile: values.tasks, model, paid: !rotation.isFree(model),
           repeats: integer("repeats", values.repeats, 1, 1, 100), label: values.label,
           config, budget, sandbox, harnessVersion, allowShell: values["allow-shell"] ?? false,
+          efforts: model.id.startsWith("deepseek-v4.1-flash") ? ["low", "high", "max"] : [],
+          research: values.research === "on",
           recordRun: (run) => runs.save(run), log: (line) => console.error(line),
         })
         for (const line of formatTrial(result)) console.log(line)

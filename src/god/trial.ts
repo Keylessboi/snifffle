@@ -32,6 +32,10 @@ export interface TrialOptions {
   sandbox?: boolean
   /** Let agents run shell commands unattended. Real coding tasks need it; it requires the sandbox. */
   allowShell?: boolean
+  /** Effort variants the model accepts; level 1 then requests "low", the same as `gm solve`. */
+  efforts?: string[]
+  /** Run a research round first, as an experiment arm. */
+  research?: boolean
   keep?: boolean
   harnessVersion?: string
   log?: (line: string) => void
@@ -119,9 +123,9 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
       try {
         const result = await solve({
           repo: task.repo, task: task.prompt, verify: task.verify,
-          model: options.model, paid: options.paid, efforts: [],
+          model: options.model, paid: options.paid, efforts: options.efforts ?? [],
           config: options.config, budget: options.budget, launcher: options.launcher,
-          startLevel: 1, maxRounds: 1, research: false, apply: false, keep: options.keep ?? false,
+          startLevel: 1, maxRounds: 1, research: options.research ?? false, apply: false, keep: options.keep ?? false,
           allowShell: options.allowShell ?? false, sandbox: options.sandbox, label: options.label ?? null,
           harnessVersion: options.harnessVersion, log: options.log,
           recordRun: record,

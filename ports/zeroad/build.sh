@@ -29,7 +29,14 @@ readonly REPO_ROOT
 
 # Packages mirror Debian's 0ad 0.27 Build-Depends, minus wxWidgets (Atlas is
 # disabled) and cxxtest (we build the bundled copy), plus the toolchain.
+#
+# SpiderMonkey 115's configure requires llvm-objdump (the Debian "llvm"
+# metapackage, not just binutils) and m4, neither of which build-essential
+# pulls in. autoconf/automake are part of Debian's 0ad Build-Depends and cover
+# Mozilla's configure-regeneration path, which also needs the perl they bring.
 readonly APT_PACKAGES=(
+	autoconf
+	automake
 	build-essential
 	ca-certificates
 	ccache
@@ -55,6 +62,8 @@ readonly APT_PACKAGES=(
 	libvorbis-dev
 	libxcursor-dev
 	libxml2-dev
+	llvm
+	m4
 	patch
 	pkgconf
 	python3
