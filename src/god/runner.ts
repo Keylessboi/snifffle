@@ -20,10 +20,29 @@ const OUTPUT_LIMIT = 8 * 1024 * 1024
 /** A brief is quoted into every worker prompt; keep it small enough to leave room for the task. */
 export const MAX_BRIEF_CHARS = 24_000
 
+/**
+ * Children run in their own process groups so a timeout can kill everything they started. That also means a
+ * signal to the harness does not reach them, so they are tracked and killed when the harness is stopped.
+ */
+const liveGroups = new Set<number>()
+let stopHandlers = false
+function killLiveGroups(): void {
+  for (const pid of liveGroups) try { process.kill(-pid, "SIGKILL") } catch { /* already gone */ }
+}
+function watchForStop(): void {
+  if (stopHandlers) return
+  stopHandlers = true
+  process.on("exit", killLiveGroups)
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+    process.on(signal, () => { killLiveGroups(); process.exit(128 + ({ SIGINT: 2, SIGTERM: 15, SIGHUP: 1 })[signal]) })
+}
+
 export const launch: Launcher = (command, args, { cwd, env, timeoutMs, stdoutFile }) =>
   new Promise((resolve) => {
     // detached gives the child its own process group, so a timeout also kills its grandchildren.
+    watchForStop()
     const child = spawn(command, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] })
+    if (child.pid) liveGroups.add(child.pid)
     let stdout = "", stderr = "", timedOut = false
     child.stdout.on("data", (d) => {
       stdout = (stdout + d).slice(-OUTPUT_LIMIT)
@@ -33,7 +52,7 @@ export const launch: Launcher = (command, args, { cwd, env, timeoutMs, stdoutFil
     child.stderr.on("data", (d) => { stderr = (stderr + d).slice(-OUTPUT_LIMIT) })
     const killGroup = () => { try { process.kill(-child.pid!, "SIGKILL") } catch {} }
     const timer = setTimeout(() => { timedOut = true; killGroup() }, timeoutMs)
-    const done = (code: number | null) => { clearTimeout(timer); killGroup(); resolve({ code, timedOut, stdout, stderr }) }
+    const done = (code: number | null) => { clearTimeout(timer); killGroup(); if (child.pid) liveGroups.delete(child.pid); resolve({ code, timedOut, stdout, stderr }) }
     child.on("error", (error) => { stderr += String(error); done(null) })
     child.on("close", done)
   })

@@ -63,3 +63,18 @@ test("the Go key is not inherited, and junk output lines are ignored", () => {
   assert.equal(scrubEnv({ OPENCODE_GO_API_KEY: "k", PATH: "p" }).OPENCODE_GO_API_KEY, undefined)
   assert.equal(parseRunOutput("not json\n{\"type\":\"error\",\"error\":\"boom\"}\n").errors.length, 1)
 })
+
+test("stopping the harness also stops the agents it launched", async () => {
+  const { spawn } = await import("node:child_process")
+  const marker = `gm-orphan-${process.pid}-${Date.now()}`
+  const runner = new URL("../src/god/runner.ts", import.meta.url).href
+  const script = `import { launch } from ${JSON.stringify(runner)}; launch("sh", ["-c", "exec -a ${marker} sleep 60"], { cwd: "/tmp", env: process.env, timeoutMs: 60000 })`
+  const harness = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: "ignore" })
+  const running = () => execFileSync("ps", ["-eo", "args"]).toString().includes(marker)
+  for (let i = 0; i < 50 && !running(); i++) await new Promise((r) => setTimeout(r, 100))
+  assert.ok(running(), "the child should have started")
+  harness.kill("SIGTERM")
+  await new Promise((r) => harness.on("exit", r))
+  await new Promise((r) => setTimeout(r, 300))
+  assert.equal(running(), false)
+})
