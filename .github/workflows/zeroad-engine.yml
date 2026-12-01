@@ -1,0 +1,90 @@
+name: 0 A.D. 0.27.0 engine
+
+# Manual only: every run downloads, verifies and compiles the 0.27.0 engine.
+"on":
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: Engine variant to build (all = baseline + native + lto)
+        required: true
+        default: baseline
+        type: choice
+        options:
+          - baseline
+          - native
+          - lto
+          - all
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: pyrogenesis-${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    # Match the target: Debian 13 "trixie", x86-64.
+    container:
+      image: debian:trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(inputs.variant == 'all' && '["baseline","native","lto"]' || format('["{0}"]', inputs.variant)) }}
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 2G
+      CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
+    steps:
+      # git is needed before checkout because the job runs inside a bare
+      # Debian container; everything else is installed by build.sh.
+      - name: Bootstrap apt and git
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git passwd zstd
+
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Debian trixie build dependencies
+        run: |
+          bash ports/zeroad/build.sh --install-deps
+          mkdir -p "$GITHUB_WORKSPACE/.ccache"
+
+      - name: Restore ccache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: .ccache
+          key: zeroad-engine-${{ matrix.variant }}-${{ runner.arch }}-${{ hashFiles('ports/zeroad/build.sh') }}
+          restore-keys: |
+            zeroad-engine-${{ matrix.variant }}-${{ runner.arch }}-
+
+      # update-workspaces.sh refuses to run as root, so build as an
+      # unprivileged user. actions/checkout and apt ran as root above.
+      - name: Prepare unprivileged build user
+        run: |
+          id -u builder >/dev/null 2>&1 || useradd --create-home builder
+          mkdir -p "$GITHUB_WORKSPACE/.ccache" "$GITHUB_WORKSPACE/artifacts" "$GITHUB_WORKSPACE/build"
+          chown -R builder:builder \
+            "$GITHUB_WORKSPACE/.ccache" \
+            "$GITHUB_WORKSPACE/artifacts" \
+            "$GITHUB_WORKSPACE/build"
+
+      - name: Build engine and package artifact
+        run: |
+          runuser -u builder -- env HOME=/home/builder \
+            bash ports/zeroad/build.sh \
+              --variant "${{ matrix.variant }}" \
+              --jobs "$(nproc)" \
+              --workdir "$GITHUB_WORKSPACE/build/zeroad" \
+              --output-dir "$GITHUB_WORKSPACE/artifacts"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zeroad-engine-${{ matrix.variant }}
+          path: artifacts/zeroad-engine-*-${{ matrix.variant }}-linux-x86_64.tar.xz
+          if-no-files-found: error
+          compression-level: 0
