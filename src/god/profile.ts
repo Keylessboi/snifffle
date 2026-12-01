@@ -1,13 +1,14 @@
 // A throwaway OpenCode profile for one agent. The agent never sees the owner's OpenCode data, server
 // password, session history or refresh token: only a copy of the sign-in's access token.
 import { execFile, execFileSync } from "node:child_process"
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
-import { homedir } from "node:os"
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { install } from "../install.ts"
+import { forceRemove } from "../shared/fs.ts"
 import { stateDir } from "../shared/paths.ts"
 import type { ModelRef, ProviderID } from "../shared/types.ts"
 
@@ -32,9 +33,11 @@ export function copyAccessOnly(sourceDb: string, targetDb: string): number {
       // A pasted API key never expires, so it only enters a sandbox when the owner says so.
       if (value.type !== "oauth" && process.env.GODMODE_ALLOW_KEY_IN_SANDBOX !== "1") continue
       if (value.type === "oauth") {
-        // Allowlist, so a new secret field in a future OpenCode is not copied by default.
-        row.value = JSON.stringify({ type: "oauth", methodID: value.methodID, access: value.access, refresh: "", expires: value.expires, metadata: value.metadata })
+        // Allowlist, so a new field in a future OpenCode is not copied by default. The account metadata
+        // (email, account and organisation ids) is not needed to make requests.
+        row.value = JSON.stringify({ type: "oauth", methodID: value.methodID, access: value.access, refresh: "", expires: value.expires, metadata: {} })
       }
+      if ("label" in row) row.label = "agent"
       const columns = Object.keys(row)
       target.prepare(`INSERT OR REPLACE INTO credential (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`)
         .run(...columns.map((c) => row[c]))
@@ -72,7 +75,17 @@ async function build(root: string, state: string, opencodeBin: string): Promise<
     OPENCODE_DISABLE_AUTOUPDATE: "1",
   }
   // OpenCode creates its own database schema; the credential is added afterwards.
-  await promisify(execFile)(opencodeBin, ["models", "--standalone"], { env: { ...process.env, ...env, GODMODE_DISABLE: "1" }, timeout: 120_000 })
+  // This step is not sandboxed, and OpenCode loads plugins from the folder it starts in and its
+  // parents. So it starts in a new empty folder, with its own HOME and none of our environment.
+  const empty = mkdtempSync(join(tmpdir(), "gm-init-"))
+  try {
+    await promisify(execFile)(opencodeBin, ["models", "--standalone"], {
+      cwd: empty, timeout: 120_000,
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: empty, LANG: process.env.LANG ?? "C.UTF-8", ...env, GODMODE_DISABLE: "1" },
+    })
+  } finally {
+    forceRemove(empty)
+  }
   copyAccessOnly(hostData(), join(dirs.data!, "opencode", "opencode.db"))
   for (const name of ["budget.sqlite", "rotation.db"]) snapshotDb(join(stateDir(), name), join(dirs.gm!, name))
   return { root, env, state }
@@ -113,7 +126,7 @@ export function readAgentLedger(profile: Pick<AgentProfile, "state">, since: num
 }
 
 export function destroyProfile(profile: Pick<AgentProfile, "root" | "state">): void {
-  for (const path of [profile.root, profile.state]) rmSync(path, { recursive: true, force: true })
+  for (const path of [profile.root, profile.state]) forceRemove(path)
 }
 
 /**
@@ -128,7 +141,7 @@ export function reapProfiles(runsDir: string): number {
     try { owner = Number(readFileSync(join(dir, "owner.pid"), "utf8")) } catch { /* no owner recorded */ }
     if (owner > 0) try { process.kill(owner, 0); continue } catch { /* the owner is gone */ }
     for (const name of readdirSync(dir, { withFileTypes: true }))
-      if (name.isDirectory() && /^(profile|state)-agent-\d+$/.test(name.name)) { rmSync(join(dir, name.name), { recursive: true, force: true }); removed++ }
+      if (name.isDirectory() && /^(profile|state)-agent-\d+$/.test(name.name) && forceRemove(join(dir, name.name))) removed++
   }
   return removed
 }

@@ -1,8 +1,9 @@
 import { execFile, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { promisify } from "node:util"
+import { forceRemove } from "../shared/fs.ts"
 import { stateDir } from "../shared/paths.ts"
 import { modelKey, type ModelRef } from "../shared/types.ts"
 import { createProfile, destroyProfile, readAgentLedger, reapProfiles, type AgentProfile, type LedgerEntry } from "./profile.ts"
@@ -309,10 +310,10 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
 /** Removes the agent and verification copies; logs and patches stay. */
 export async function cleanup(_repo: string, result: RoundResult): Promise<void> {
   for (const run of result.agents) {
-    rmSync(run.worktree, { recursive: true, force: true })
-    rmSync(join(result.runDir, `verify-${run.actor}`), { recursive: true, force: true })
+    forceRemove(run.worktree)
+    forceRemove(join(result.runDir, `verify-${run.actor}`))
   }
-  rmSync(join(result.runDir, "trusted.git"), { recursive: true, force: true })
+  forceRemove(join(result.runDir, "trusted.git"))
 }
 
 export async function applyPatch(repo: string, runDir: string, winner: AgentRun): Promise<void> {

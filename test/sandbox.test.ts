@@ -7,7 +7,7 @@ import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import { copyAccessOnly, readAgentLedger, reapProfiles } from "../src/god/profile.ts"
+import { copyAccessOnly, createProfile, destroyProfile, readAgentLedger, reapProfiles } from "../src/god/profile.ts"
 import { launch, runRound, type Launcher } from "../src/god/runner.ts"
 import { sandboxAvailable, sandboxCommand } from "../src/god/sandbox.ts"
 
@@ -165,15 +165,41 @@ test("the agent's credential copy has no refresh token", () => {
   const dir = mkdtempSync(join(tmpdir(), "gm-cred-"))
   const schema = "CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, value TEXT)"
   const from = new DatabaseSync(join(dir, "a.db")); from.exec(schema)
-  from.prepare("INSERT INTO credential VALUES (?,?,?)").run("1", "opencode", JSON.stringify({ type: "oauth", access: "A", refresh: "RENEW-SECRET" }))
+  from.prepare("INSERT INTO credential VALUES (?,?,?)").run("1", "opencode", JSON.stringify({ type: "oauth", access: "A", refresh: "RENEW-SECRET", metadata: { email: "owner@example.invalid", orgID: "ORG-SECRET" } }))
   from.prepare("INSERT INTO credential VALUES (?,?,?)").run("3", "opencode-go", JSON.stringify({ type: "key", key: "PERMANENT-KEY" }))
   from.prepare("INSERT INTO credential VALUES (?,?,?)").run("2", "github", JSON.stringify({ type: "key", key: "UNRELATED" }))
   from.close()
   const to = new DatabaseSync(join(dir, "b.db")); to.exec(schema); to.close()
   assert.equal(copyAccessOnly(join(dir, "a.db"), join(dir, "b.db")), 1)
   const copied = new DatabaseSync(join(dir, "b.db"), { readOnly: true })
-  assert.doesNotMatch(JSON.stringify(copied.prepare("SELECT * FROM credential").all()), /RENEW-SECRET|UNRELATED|PERMANENT-KEY/)
+  assert.doesNotMatch(JSON.stringify(copied.prepare("SELECT * FROM credential").all()), /RENEW-SECRET|UNRELATED|PERMANENT-KEY|owner@example|ORG-SECRET/)
   copied.close()
+})
+
+test("profile setup runs from an empty folder with its own HOME, whatever folder gm was started in", async () => {
+  const seen = join(mkdtempSync(join(tmpdir(), "gm-spy-")), "seen")
+  const spy = join(mkdtempSync(join(tmpdir(), "gm-spy-")), "opencode")
+  writeFileSync(spy, `#!/bin/sh\n{ pwd; echo "$HOME"; ls -A; env | grep -c GH_TOKEN; } > ${seen}\n`, { mode: 0o755 })
+  process.env.GH_TOKEN = "must-not-be-inherited"
+  const root = mkdtempSync(join(tmpdir(), "gm-prof-"))
+  const profile = await createProfile(join(root, "p"), join(root, "s"), spy)
+  delete process.env.GH_TOKEN
+  const [cwd, home, ...rest] = readFileSync(seen, "utf8").trim().split("\n")
+  assert.notEqual(cwd, process.cwd())
+  assert.equal(home, cwd)
+  assert.deepEqual(rest, ["0"])
+  destroyProfile(profile)
+})
+
+test("folders an agent made unreadable do not block deleting the token copy", () => {
+  const root = mkdtempSync(join(tmpdir(), "gm-lock-")), state = mkdtempSync(join(tmpdir(), "gm-lock-"))
+  const outside = mkdtempSync(join(tmpdir(), "gm-outside-")); writeFileSync(join(outside, "keep"), "k")
+  mkdirSync(join(root, "a", "b"), { recursive: true }); writeFileSync(join(root, "a", "b", "token"), "t")
+  symlinkSync(outside, join(root, "link"))
+  chmodSync(join(root, "a", "b"), 0); chmodSync(join(root, "a"), 0)
+  destroyProfile({ root, state })
+  assert.equal(existsSync(root), false)
+  assert.equal(readFileSync(join(outside, "keep"), "utf8"), "k")
 })
 
 test("an agent's ledger is read defensively", () => {

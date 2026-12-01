@@ -2,7 +2,7 @@
 
 - **`gm solve` treats agents as hostile** whenever `--allow-shell` or `--verify` is used (needs `bubblewrap` and `passt`):
   - Each agent works in a **standalone copy** of the repository. The host collects changes with a git directory and index the agent never had access to, with hooks, filesystem monitor and user config disabled, and refuses trees containing a nested git directory.
-  - Each agent gets a **throwaway OpenCode profile** holding only a copy of the sign-in's access token. It never sees your OpenCode database, server password, session history or refresh token. The profile is deleted when the agent finishes.
+  - Each agent gets a **throwaway OpenCode profile** holding only a copy of the sign-in's access token and expiry, without your email or account ids. It never sees your OpenCode database, server password, session history or refresh token. The profile is deleted when the agent finishes.
   - **bubblewrap** hides the home folder, makes `sudo` impossible (`no_new_privs`), clears the environment and mounts the harness read-only.
   - **pasta** gives agents internet access but no route to services listening on this machine.
   - **Verification** runs in a fresh copy with only the patch applied, with no network. `--verify-ro` mounts checks that agents cannot see.
@@ -10,6 +10,7 @@
   - An agent's token ledger is read defensively and re-priced by the host.
   - Agents run as an unprivileged user with **no capabilities** and cannot create nested namespaces, so read-only mounts stay read-only.
   - Profiles are deleted when an agent finishes, and leftovers from killed or crashed runs are removed at the next run. Between a crash and that next run, a token copy stays on disk. A pasted API key is never copied unless `GODMODE_ALLOW_KEY_IN_SANDBOX=1`.
+  - The unsandboxed step that prepares a profile runs in a new empty folder with its own `HOME`, so no plugin from the folder you launched `gm` in is loaded.
 - **Acceptance checks run beside agent-written code.** `--verify-ro` hides checks from agents while they work, but anything the check executes (tests, builds, the program under test) can read them, and could print them into the feedback a later round sees or interfere with the verdict. Review patches before trusting a pass.
 - **What this does not stop.** An agent has internet access and can read its access token (long-lived: about a month on the sign-in tested), so a hijacked agent could send the token, or the repository contents, elsewhere. Signing out revokes the sign-in. Agents can reach your local network. An agent can misreport its own token use; the provider's usage meter is the independent check. This is namespace isolation on a shared kernel, not a virtual machine. `--no-sandbox` removes all of it.
 - **Fixed 2026-12-01, in two commits.** Earlier versions let a sandboxed agent run commands on the host through git settings read during patch collection, read the OpenCode server password, and (in the first fix) remount read-only folders, including the harness, as writable. An internal review agent found all three and demonstrated the git and remount routes. Do not run earlier versions with `--allow-shell` or `--verify`.

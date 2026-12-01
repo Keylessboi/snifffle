@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process"
+import { tmpdir } from "node:os"
 import { parseArgs, promisify } from "node:util"
 import { openBudget } from "./budget/index.ts"
 import { doctor } from "./doctor.ts"
@@ -54,7 +55,8 @@ function integer(name: string, value: string | undefined, fallback: number, min:
 
 /** Providers OpenCode can actually use right now, as reported by OpenCode itself. */
 async function openCodeModels(): Promise<Set<string>> {
-  const { stdout } = await promisify(execFile)("opencode", ["models"], { env: { ...process.env, GODMODE_DISABLE: "1" }, timeout: 90_000 })
+  // From a neutral folder, so listing models never loads plugins from whatever repository we are in.
+  const { stdout } = await promisify(execFile)("opencode", ["models"], { cwd: tmpdir(), env: { ...process.env, GODMODE_DISABLE: "1" }, timeout: 90_000 })
   return new Set(stdout.split("\n").map((l) => l.trim()).filter((l) => /^[\w-]+\/\S+$/.test(l)))
 }
 
