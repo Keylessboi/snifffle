@@ -11,6 +11,9 @@ DeepSeek V4.1 Flash on OpenCode Go ($100/month allowance); the provider meter ag
   parent process; a streaming test missing a required option; an extreme setting that rendered black), not by task
   difficulty. Escalated rounds produced nothing that was used.
 - **Decision**: led to EXP-004 and EXP-005. **Threats**: one operator, small tasks, checks written by the same operator.
+- **Update (engine CI task)**: a fourth defective check. It required the word "DRY" in dry-run output, a rule the task
+  never stated, and failed a correct first round. Running the fixed check on the saved patch passed it at no model cost.
+  Tally: 4 of 4 escalations were check defects. A stopped `solve` also left its paid agent running (fixed, d23a074).
 
 ## EXP-002 Review-then-fix rounds (observational)
 - **Data**: two cases. After the optimizer passed its check, an independent reviewer (Claude) found 3 real bugs the
@@ -41,8 +44,9 @@ DeepSeek V4.1 Flash on OpenCode Go ($100/month allowance); the provider meter ag
 - **Planned evaluation**: `gm trial` on a fixed task set, free model vs DeepSeek `#low`, 3 repeats, paired.
   Primary metric verified pass rate; secondary paid USD and turns per pass; also rate-limit frequency. **Status**: not run.
 
-## EXP-006 Research-first round (in progress)
-- **Change**: being built by the harness itself (docs/tasks/research-phase.md).
+## EXP-006 Research-first round (built; evaluation pending)
+- **Change**: commit 421b4b3, written by Hy4 Flash Free in one round (93 requests, $0 paid). The lead added arXiv
+  guidance and stopped a brief from closing its own quote early.
 - **Prior evidence**: arXiv 2603.03194 (BeyondSWE) reports search helps partially and unevenly.
 - **Hypothesis**: research first raises pass rate on tasks needing outside knowledge, with no gain on self-contained
   tasks. **Planned evaluation**: two task strata (needs outside knowledge / self-contained), research vs no research,
