@@ -179,11 +179,16 @@ test("the agent's credential copy has no refresh token", () => {
 test("profile setup runs from an empty folder with its own HOME, whatever folder gm was started in", async () => {
   const seen = join(mkdtempSync(join(tmpdir(), "gm-spy-")), "seen")
   const spy = join(mkdtempSync(join(tmpdir(), "gm-spy-")), "opencode")
-  writeFileSync(spy, `#!/bin/sh\n{ pwd; echo "$HOME"; ls -A; env | grep -c GH_TOKEN; } > ${seen}\n`, { mode: 0o755 })
+  writeFileSync(spy, `#!/bin/sh\n{ pwd; echo "$HOME"; ls -A; env | grep -c GH_TOKEN || true; } > ${seen}\n`, { mode: 0o755 })
   process.env.GH_TOKEN = "must-not-be-inherited"
+  // Point at an empty data folder: a test must never read the real sign-in.
+  const realData = process.env.XDG_DATA_HOME
+  process.env.XDG_DATA_HOME = mkdtempSync(join(tmpdir(), "gm-nodata-"))
   const root = mkdtempSync(join(tmpdir(), "gm-prof-"))
   const profile = await createProfile(join(root, "p"), join(root, "s"), spy)
   delete process.env.GH_TOKEN
+  if (realData === undefined) delete process.env.XDG_DATA_HOME
+  else process.env.XDG_DATA_HOME = realData
   const [cwd, home, ...rest] = readFileSync(seen, "utf8").trim().split("\n")
   assert.notEqual(cwd, process.cwd())
   assert.equal(home, cwd)
