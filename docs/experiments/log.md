@@ -60,3 +60,18 @@ DeepSeek V4.1 Flash on OpenCode Go ($100/month allowance); the provider meter ag
   708 vs 780 MB (-9%); data 2.0 vs 3.4 GB. Shadows off: +22% to +27% per round, p99 frame time -11%, visible change.
   Post-processing off: -6% to +4%, no gain.
 - **Threats**: one map, one camera, observer mode; machine speed drifted up to 40% between sessions (hence interleaving).
+
+## CAL-001 Cost calibration (observational)
+- **Suite**: 101 Exercism-derived tasks (Aider polyglot benchmark: Python, JavaScript, Rust), hidden tests, every task
+  validated (stub fails, reference passes; 9 tasks dropped because the reference failed here). Split dev 35 / guard 20 /
+  held-out 46, seed 20261201. Suite hash `0fac525d1219439d`. Built and frozen by the lead;
+  read-only to every agent. **Threat**: Exercism solutions are public and likely in training data (contamination); the
+  suite measures relative harness changes, not absolute ability.
+- **Run**: 10 dev tasks, DeepSeek V4.1 Flash `#low`, one round, no research. 7/10 pass, $0.0049 per task, 10 steps and
+  87 s per task on average. Budget conclusion: money is not the constraint; wall time (about 50 min per 35 tasks) and free
+  daily limits are.
+
+## EXP-008 Baseline: current harness on dev (pre-registered 2026-12-01T17:50Z)
+- **Arm**: DeepSeek V4.1 Flash `#low`, one round, no research, no free-first (control for every later experiment).
+- **Tasks**: all 35 dev tasks, 2 repeats, sequential. **Metrics**: pass rate (primary), paid USD, steps and wall time per
+  pass, per-task agreement between repeats (sets the noise floor). **Budget**: $0.50 cap.
