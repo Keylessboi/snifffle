@@ -80,6 +80,8 @@ export interface RoundOptions {
   inputs?: string[]
   /** Allow a winning patch to contain binary files. */
   allowBinary?: boolean
+  /** Skip the agents and only check the seed patch. Calls no model. */
+  verifyOnly?: boolean
   /** Receives each agent's token records for the host ledger. */
   onLedger?: (entries: LedgerEntry[]) => void
   /** Read-only paths for the verify command alone, so agents never see the acceptance checks. */
@@ -181,6 +183,17 @@ export function parseRunOutput(stdout: string): Pick<AgentRun, "tokens" | "error
   return { tokens, errors, skills: [...skills], tools }
 }
 
+/**
+ * A check that crashed says nothing about the patch. Escalating on it pays for a stronger model to
+ * chase a bug in the checker, which is what happened before this existed.
+ */
+export function checkerCrashed(output: string, checkPaths: string[]): boolean {
+  const at = output.lastIndexOf("Traceback (most recent call last)")
+  if (at < 0) return false
+  const frames = [...output.slice(at).matchAll(/File "([^"]+)", line/g)].map((m) => m[1]!)
+  return checkPaths.some((path) => frames.some((file) => file.startsWith(`${resolve(path)}/`) || file === resolve(path)))
+}
+
 /** Passing verification is mandatory. Among passers, untouched tests beat edited ones, then the smaller patch. */
 export function selectWinner(agents: AgentRun[]): { winner: AgentRun | null; reason: string } {
   if (agents.every((a) => a.verified === null))
@@ -219,7 +232,7 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
   mkdirSync(boardDir, { mode: 0o700 })
   const board = join(boardDir, "board.sqlite")
   const base = (await git(root, "rev-parse", "HEAD")).trim()
-  reapProfiles(join(stateDir(), "runs"))
+  reapProfiles(join(stateDir(), "runs"), (state) => options.onLedger?.(readAgentLedger({ state }, 0)))
   writeFileSync(join(runDir, "owner.pid"), String(process.pid))
   const trusted = join(runDir, "trusted.git")
   await hostGit(["clone", "--quiet", "--bare", "--no-hardlinks", root, trusted])
@@ -249,6 +262,8 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
     const logFile = join(runDir, `${actor}.jsonl`)
     closeSync(openSync(logFile, "w", 0o600))
     const started = Date.now()
+    if (options.verifyOnly)
+      return { actor, worktree, exitCode: 0, timedOut: false, ...parseRunOutput(""), patch: "", files: [], binaryFiles: [], rejected: null, touchedTests: false, verified: null, verifyOutput: "" }
     let profile: AgentProfile | null = null
     let result: ProcessResult
     try {

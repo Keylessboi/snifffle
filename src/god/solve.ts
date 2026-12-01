@@ -7,7 +7,7 @@ import { agentsFor, clamp, effortFor, escalate, route, type Decision } from "../
 import type { Config } from "../shared/config.ts"
 import { modelKey, type Level, type ModelRef } from "../shared/types.ts"
 import { taskHash, type RoundLog, type RunLog } from "../runlog.ts"
-import { applyPatch, cleanup, runRound, type Launcher, type RoundResult } from "./runner.ts"
+import { applyPatch, checkerCrashed, cleanup, runRound, type Launcher, type RoundResult } from "./runner.ts"
 
 export interface SolveOptions {
   repo: string
@@ -135,6 +135,10 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       break
     }
     if (!options.verify) { stopped = "no verify command"; break }
+    if (result.agents.some((a) => a.verified === false && checkerCrashed(a.verifyOutput, options.verifyReadOnly ?? []))) {
+      stopped = "the acceptance check itself crashed: fix it, then run `gm verify` on the saved patch (no model cost)"
+      break
+    }
     // A run that never reached the model says nothing about task difficulty: stop, do not escalate.
     if (result.agents.every((a) => !a.patch && a.errors.length)) {
       stopped = result.agents.some((a) => isRateLimit({ message: a.errors.join(" ") })) ? "model rate limit" : "all agents errored"

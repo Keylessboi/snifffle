@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { launch, type Launcher } from "../src/god/runner.ts"
+import { checkerCrashed, launch, type Launcher } from "../src/god/runner.ts"
 import { failureSignature, solve, type SolveOptions } from "../src/god/solve.ts"
 import { loadConfig } from "../src/shared/config.ts"
 
@@ -48,6 +48,15 @@ test("it stops as soon as verification passes", async () => {
   const result = await solve(options(writer((n) => (n === 2 ? "1\n" : "x\n"))))
   assert.equal(result.stopped, "verified")
   assert.equal(result.rounds.length, 2)
+})
+
+test("a crashing acceptance check stops the run instead of paying for a stronger round", async () => {
+  const checks = mkdtempSync(join(tmpdir(), "gm-checks-"))
+  writeFileSync(join(checks, "check.py"), "raise BrokenPipeError\n")
+  const result = await solve(options(writer(() => "1\n"), { verify: `python3 ${join(checks, "check.py")}`, verifyReadOnly: [checks] }))
+  assert.equal(result.rounds.length, 1)
+  assert.match(result.stopped, /check itself crashed/)
+  assert.equal(checkerCrashed('Traceback (most recent call last):\n  File "/repo/tool.py", line 1\n', [checks]), false)
 })
 
 test("a later round continues from the failed attempt instead of starting over", async () => {

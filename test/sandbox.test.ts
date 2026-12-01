@@ -138,7 +138,10 @@ test("profiles left by a dead run are deleted, a live run's are kept", () => {
     mkdirSync(join(runs, name, "profile-agent-1"), { recursive: true }); mkdirSync(join(runs, name, "agent-1"))
     writeFileSync(join(runs, name, "owner.pid"), String(pid))
   }
-  assert.equal(reapProfiles(runs), 1)
+  mkdirSync(join(runs, "dead", "state-agent-1"))
+  const salvaged: string[] = []
+  assert.equal(reapProfiles(runs, (state) => { assert.ok(existsSync(state)); salvaged.push(state) }), 2)
+  assert.deepEqual(salvaged, [join(runs, "dead", "state-agent-1")])
   assert.equal(existsSync(join(runs, "dead", "profile-agent-1")), false)
   assert.equal(existsSync(join(runs, "dead", "agent-1")), true)
   assert.equal(existsSync(join(runs, "live", "profile-agent-1")), true)

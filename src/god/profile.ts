@@ -133,15 +133,19 @@ export function destroyProfile(profile: Pick<AgentProfile, "root" | "state">): v
  * Deletes profiles left by a run that crashed, was killed or lost power; each holds a token copy.
  * A folder is only removed when no live harness process owns it.
  */
-export function reapProfiles(runsDir: string): number {
+export function reapProfiles(runsDir: string, onState?: (state: string) => void): number {
   let removed = 0
   for (const run of existsSync(runsDir) ? readdirSync(runsDir) : []) {
     const dir = join(runsDir, run)
     let owner = 0
     try { owner = Number(readFileSync(join(dir, "owner.pid"), "utf8")) } catch { /* no owner recorded */ }
     if (owner > 0) try { process.kill(owner, 0); continue } catch { /* the owner is gone */ }
-    for (const name of readdirSync(dir, { withFileTypes: true }))
-      if (name.isDirectory() && /^(profile|state)-agent-\d+$/.test(name.name) && forceRemove(join(dir, name.name))) removed++
+    for (const name of readdirSync(dir, { withFileTypes: true })) {
+      if (!name.isDirectory() || !/^(profile|state)-agent-\d+$/.test(name.name)) continue
+      // A killed run's spending was never merged; take it before the record is deleted.
+      if (name.name.startsWith("state-")) try { onState?.(join(dir, name.name)) } catch { /* removal still happens */ }
+      if (forceRemove(join(dir, name.name))) removed++
+    }
   }
   return removed
 }

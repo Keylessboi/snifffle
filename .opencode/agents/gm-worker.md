@@ -11,6 +11,13 @@ permissions:
   - action: webfetch
     resource: "*"
     effect: deny
+  - action: websearch
+    resource: "*"
+    effect: deny
+  # In unattended runs /tmp is private to the sandbox and thrown away with it.
+  - action: external_directory
+    resource: "/tmp/*"
+    effect: allow
   - action: shell
     resource: "*"
     effect: ask

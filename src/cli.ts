@@ -7,6 +7,7 @@ import { doctor } from "./doctor.ts"
 import { update } from "./update.ts"
 import { sandboxAvailable } from "./god/sandbox.ts"
 import { solve } from "./god/solve.ts"
+import { applyPatch, cleanup, runRound } from "./god/runner.ts"
 import { openRunLog } from "./runlog.ts"
 import { install, uninstall, writeTimerUnits } from "./install.ts"
 import { chooseDefault } from "./plugin/policy.ts"
@@ -28,6 +29,8 @@ const HELP = `gm <command>
   solve "<task>" [--repo DIR] [--verify CMD] [--apply] [--allow-shell] [--level 1-4]
                  [--rounds N] [--model provider/id] [--keep] [--task-cap PERCENT]
                  [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--seed PATCH] [--allow-binary] [--no-sandbox] [--store-task]   (alias: run)
+  verify --repo DIR --seed PATCH --verify CMD [--verify-ro PATH]... [--input DIR]... [--apply]
+                            check a saved patch again without calling any model
   runs                      recent runs
   explain <id>              why a run did what it did, and what it cost
   accept <id> --reason R    record your verdict; verification passing is not acceptance
@@ -101,6 +104,23 @@ async function main() {
     } finally {
       runs.close()
     }
+  }
+  if (command === "verify") {
+    if (!values.seed || !values.verify) throw new Error("verify needs --seed PATCH and --verify CMD")
+    if (!values["no-sandbox"] && !sandboxAvailable()) throw new Error("The sandbox needs bubblewrap and pasta (apt install bubblewrap passt).")
+    const repo = values.repo ?? process.cwd()
+    const result = await runRound({
+      repo, task: "", agents: 1, model: { providerID: "opencode", id: "none" }, verify: values.verify, verifyOnly: true, seedPatch: values.seed,
+      sandbox: !values["no-sandbox"], sandboxReadOnly: values["sandbox-ro"] ?? [], verifyReadOnly: values["verify-ro"] ?? [], inputs: values.input ?? [],
+      allowBinary: values["allow-binary"] ?? false, allowShell: false, timeoutMs: 30 * 60_000,
+    })
+    const [checked] = result.agents
+    if (result.winner && values.apply) await applyPatch(repo, result.runDir, result.winner)
+    if (!values.keep) await cleanup(repo, result)
+    console.error(checked!.verifyOutput.split("\n").slice(-12).join("\n"))
+    print({ verified: checked!.verified, applied: Boolean(result.winner && values.apply), files: checked!.files, runDir: result.runDir })
+    process.exitCode = checked!.verified ? 0 : 1
+    return
   }
   if (command === "route") return void print(assess(rest.join(" ")))
 
