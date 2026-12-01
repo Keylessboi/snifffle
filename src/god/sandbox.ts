@@ -1,48 +1,42 @@
-// Unattended agents run model-chosen commands. A worktree is not a boundary, so they run under
-// bubblewrap: no home folder, no sudo (no_new_privs), no desktop keyring or service sockets.
+// Unattended agents run model-chosen commands, so assume they are hostile. Each runs under bubblewrap
+// (no home folder, no sudo through no_new_privs, no service sockets) and, for agents, inside a pasta
+// network namespace that reaches the internet but nothing listening on this machine.
 import { execFileSync } from "node:child_process"
 import { existsSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { stateDir } from "../shared/paths.ts"
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
 
+export interface Mount { source: string; target: string }
+
 export interface SandboxSpec {
-  /** The only part of the source tree the process may write. */
+  /** The only source tree the process may write. */
   worktree: string
-  /**
-   * "agent" has network and OpenCode's data folder, which it needs to reach the model.
-   * "verify" runs agent-written code with neither.
-   */
+  /** "agent" gets internet access. "verify" runs agent-written code with no network at all. */
   kind: "agent" | "verify"
-  /** Extra read-only paths, such as a toolchain or input data. */
+  /** Mounted first, so the worktree and other mounts can sit inside these paths. */
+  underlay?: Mount[]
+  /** Extra read-only paths, such as acceptance checks, at their host location. */
   readOnly?: string[]
-  /** Extra writable paths. */
-  writable?: string[]
+  /** Read-only data shown inside the worktree, where the agent's file tools may read it. */
+  inputs?: Mount[]
+  /** Extra writable paths. Never pass anything the host will later execute or trust. */
+  writable?: (string | Mount)[]
 }
 
-export function sandboxAvailable(): boolean {
-  try {
-    execFileSync("bwrap", ["--unshare-user", "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/lib", "/lib", "/usr/bin/true"], { stdio: "ignore" })
-    return true
-  } catch {
-    return false
-  }
+const PASTA = ["--config-net", "--no-map-gw", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--quiet", "--"]
+
+const works = (command: string, args: string[]) => {
+  try { execFileSync(command, args, { stdio: "ignore", timeout: 30_000 }); return true } catch { return false }
 }
 
-/** Git keeps a worktree's index outside it, in the main repository's .git folder. */
-function gitDirs(worktree: string): { common: string; own: string } | null {
-  try {
-    const ask = (flag: string) => resolve(worktree, execFileSync("git", ["rev-parse", flag], { cwd: worktree, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim())
-    return { common: ask("--git-common-dir"), own: ask("--git-dir") }
-  } catch {
-    return null
-  }
-}
+export const sandboxAvailable = () =>
+  works("bwrap", ["--unshare-user", "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/lib", "/lib", "/usr/bin/true"])
+  && works("pasta", [...PASTA, "/usr/bin/true"])
 
-const SAFE_ENV = /^(PATH|LANG|LC_\w+|TERM|GODMODE_(BOARD|ACTOR|PROFILE|STATE_DIR|TASK_CAP_USD|TASK_SINCE)|OPENCODE_DISABLE_AUTOUPDATE)$/
+const SAFE_ENV = /^(PATH|LANG|LC_\w+|TERM|GODMODE_(BOARD|ACTOR|PROFILE|TASK_CAP_USD|TASK_SINCE)|XDG_(CONFIG|DATA|STATE|CACHE)_HOME|OPENCODE_DISABLE_AUTOUPDATE)$/
 
 export function sandboxCommand(spec: SandboxSpec, command: string, args: string[], env: NodeJS.ProcessEnv, home = homedir()): [string, string[]] {
   const bwrap: string[] = [
@@ -57,25 +51,24 @@ export function sandboxCommand(spec: SandboxSpec, command: string, args: string[
     if (!target.startsWith("/etc/")) bwrap.push("--ro-bind", target, target)
   }
   const ro = (path: string) => { if (existsSync(path)) bwrap.push("--ro-bind", path, path) }
-  const rw = (path: string) => { if (existsSync(path)) bwrap.push("--bind", path, path) }
-
   for (const path of [join(home, ".local", "node"), join(home, ".local", "bin"), join(home, ".local", "lib")]) ro(path)
-  if (spec.kind === "agent") {
-    for (const path of [join(home, ".local", "share", "opencode"), join(home, ".local", "state", "opencode"), join(home, ".cache", "opencode")]) rw(path)
-    ro(join(home, ".config", "opencode"))
-    // The plugin writes its ledger and the shared board here.
-    rw(stateDir())
-  }
+  for (const mount of spec.underlay ?? []) bwrap.push("--bind", mount.source, mount.target)
   // Read-only, so an agent cannot edit the harness, its policy or the spending cap.
   ro(projectRoot)
-  for (const path of spec.readOnly ?? []) ro(path)
-  for (const path of spec.writable ?? []) rw(path)
-  const git = gitDirs(spec.worktree)
-  if (git) ro(git.common)
-  rw(spec.worktree)
-  if (git && git.own !== git.common) rw(git.own)
+  for (const path of spec.readOnly ?? []) {
+    if (!existsSync(path)) throw new Error(`Sandbox path does not exist: ${path}`)
+    ro(path)
+  }
+  bwrap.push("--bind", spec.worktree, spec.worktree)
+  // After the writable tree, so these stay read-only inside it.
+  for (const input of spec.inputs ?? []) bwrap.push("--ro-bind", input.source, input.target)
+  for (const entry of spec.writable ?? []) {
+    const mount = typeof entry === "string" ? { source: entry, target: entry } : entry
+    bwrap.push("--bind", mount.source, mount.target)
+  }
 
   bwrap.push("--chdir", spec.worktree, "--clearenv", "--setenv", "HOME", home)
   for (const [key, value] of Object.entries(env)) if (value !== undefined && SAFE_ENV.test(key)) bwrap.push("--setenv", key, value)
-  return ["bwrap", [...bwrap, "--", command, ...args]]
+  const boxed = [...bwrap, "--", command, ...args]
+  return spec.kind === "agent" ? ["pasta", [...PASTA, "bwrap", ...boxed]] : ["bwrap", boxed]
 }

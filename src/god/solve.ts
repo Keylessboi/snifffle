@@ -18,7 +18,7 @@ export interface SolveOptions {
   /** Reasoning efforts the model accepts; others are not requested. */
   efforts: string[]
   config: Config
-  budget: Pick<ReturnType<typeof openBudget>, "verdict" | "fitsEscalation" | "costOf" | "recordTask">
+  budget: Pick<ReturnType<typeof openBudget>, "verdict" | "fitsEscalation" | "costOf" | "recordTask"> & Partial<Pick<ReturnType<typeof openBudget>, "record">>
   allowShell: boolean
   apply: boolean
   keep: boolean
@@ -28,6 +28,9 @@ export interface SolveOptions {
   log?: (line: string) => void
   sandbox?: boolean
   sandboxReadOnly?: string[]
+  verifyReadOnly?: string[]
+  inputs?: string[]
+  allowBinary?: boolean
   /** Overrides the per-level task cap, in percent of the monthly allowance. */
   taskCapPercent?: number
   recordRun?: (run: RunLog) => void
@@ -97,7 +100,10 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       allowShell: options.allowShell, timeoutMs: config.god.agentTimeoutMinutes * 60_000,
       ...(effort ? { effort } : {}), ...(feedback ? { feedback } : {}),
       ...(options.launcher ? { launcher: options.launcher } : {}),
-      ...(options.sandbox ? { sandbox: true, sandboxReadOnly: options.sandboxReadOnly ?? [] } : {}),
+      ...(options.inputs ? { inputs: options.inputs } : {}),
+      ...(options.allowBinary ? { allowBinary: true } : {}),
+      onLedger: (entries) => { for (const e of entries) budget.record?.(e.sessionID, e.model, e.tokens, e.atMs, e.requestId) },
+      ...(options.sandbox ? { sandbox: true, sandboxReadOnly: options.sandboxReadOnly ?? [], verifyReadOnly: options.verifyReadOnly ?? [] } : {}),
       // The plugin enforces what is left of the cap while the agents are still running.
       ...(options.paid ? { agentEnv: { GODMODE_TASK_CAP_USD: String(capUsd(decision.level) - cost), GODMODE_TASK_SINCE: String(roundStarted) } } : {}),
     })

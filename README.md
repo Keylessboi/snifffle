@@ -61,7 +61,7 @@ Plain `opencode` now has the harness. For verified, escalating runs on a clean g
 node src/cli.ts solve "describe the task" --repo ../my-project --verify "npm test"
 ```
 
-`--apply` applies a patch only if it passes `--verify`. `--allow-shell` lets agents run commands without asking. Those commands and the verify command run in a bubblewrap sandbox (`apt install bubblewrap`); it has limits, so read [security](docs/security.md). Give the sandbox extra read-only tools or data with `--sandbox-ro PATH`.
+`--apply` applies a patch only if it passes `--verify`. `--allow-shell` lets agents run commands without asking. Those commands and the verify command run sandboxed (`apt install bubblewrap passt`); it has limits, so read [security](docs/security.md). Give the sandbox extra read-only tools or data with `--sandbox-ro PATH`. Put acceptance checks outside the repository and mount them with `--verify-ro PATH`, which agents cannot see. Give agents data to work with using `--input DIR` (read-only at `.gm-input/` and kept out of patches).
 
 Every run is recorded locally. Review it with `runs` and `explain <id>`, then give your verdict with `accept <id> --reason …` or `reject`. Passing verification is not the same as acceptance.
 

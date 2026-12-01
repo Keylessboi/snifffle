@@ -26,7 +26,7 @@ const HELP = `gm <command>
   route "<task>"            show the level the router would start at
   solve "<task>" [--repo DIR] [--verify CMD] [--apply] [--allow-shell] [--level 1-4]
                  [--rounds N] [--model provider/id] [--keep] [--task-cap PERCENT]
-                 [--sandbox-ro PATH]... [--no-sandbox] [--store-task]   (alias: run)
+                 [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--allow-binary] [--no-sandbox] [--store-task]   (alias: run)
   runs                      recent runs
   explain <id>              why a run did what it did, and what it cost
   accept <id> --reason R    record your verdict; verification passing is not acceptance
@@ -39,7 +39,7 @@ const { values, positionals } = parseArgs({
   options: {
     repo: { type: "string" }, verify: { type: "string" }, apply: { type: "boolean" }, "allow-shell": { type: "boolean" },
     level: { type: "string" }, rounds: { type: "string" }, model: { type: "string" }, keep: { type: "boolean" },
-    "task-cap": { type: "string" }, "sandbox-ro": { type: "string", multiple: true }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
+    "task-cap": { type: "string" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, "allow-binary": { type: "boolean" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
     reason: { type: "string" }, limit: { type: "string" }, opencode: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" },
   },
 })
@@ -137,13 +137,13 @@ async function main() {
       // Anything that executes model-written code is sandboxed unless the user says otherwise.
       const sandbox = !values["no-sandbox"] && Boolean(values["allow-shell"] || values.verify)
       if (sandbox && !sandboxAvailable())
-        throw new Error("bubblewrap is unavailable. Install it, or pass --no-sandbox to run model-written commands with your full user access.")
+        throw new Error("The sandbox needs bubblewrap and pasta (apt install bubblewrap passt). Install them, or pass --no-sandbox to run model-written commands with your full user access.")
       const taskCap = values["task-cap"] === undefined ? undefined : Number(values["task-cap"])
       if (taskCap !== undefined && !(taskCap > 0 && taskCap <= 100)) throw new Error("--task-cap is a percent of the monthly allowance, above 0")
       const runs = openRunLog()
       const harnessVersion = await promisify(execFile)("git", ["-C", import.meta.dirname, "rev-parse", "--short", "HEAD"]).then((r) => r.stdout.trim(), () => "uncommitted")
       const result = await solve({
-        sandbox, sandboxReadOnly: values["sandbox-ro"] ?? [], recordRun: (run) => runs.save(run),
+        sandbox, sandboxReadOnly: values["sandbox-ro"] ?? [], verifyReadOnly: values["verify-ro"] ?? [], inputs: values.input ?? [], allowBinary: values["allow-binary"] ?? false, recordRun: (run) => runs.save(run),
         storeTaskText: values["store-task"] ?? false, harnessVersion,
         ...(taskCap !== undefined ? { taskCapPercent: taskCap } : {}),
         repo: values.repo ?? process.cwd(), task, verify: values.verify ?? null, model, config, budget,

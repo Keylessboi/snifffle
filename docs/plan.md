@@ -16,7 +16,7 @@ OpenCode pinned to a tested release; free and Go requests only through the nativ
 | --- | --- |
 | Plugin on the documented V2 plugin API; no fork; `gm doctor` and `gm update` gate upgrades | live (2.4.3) |
 | Per-session model selection | live: uses the experimental `model.resolve` hook, backed by a second guard on `model.request` |
-| Isolation | **bubblewrap** sandbox plus worktrees (built, escape-tested). Rootless containers to build |
+| Isolation | bubblewrap + pasta, standalone copies, throwaway profiles (built; review-found escapes replayed as tests). Rootless containers to build |
 | Evidence store with full-text search, tree-sitter, embeddings | to build; add only if measured to help |
 | Local LFM and decision model | to build on the server; see section 6 |
 
@@ -45,7 +45,7 @@ Stable prefixes, hash-deduplicated reads, incremental diffs, exact errors preser
 ## 7. Skills and tools
 On-demand `SKILL.md` files, project-authored. Policy lives in code, not prompts. Specialist tools only for authorized work. Default-deny network and filesystem for untrusted work; secrets never go to prompts or sandboxes.
 
-**Status:** all 13 Revision 3 skills exist (instructions only; none has been measured). Sandbox limits: agents keep network access and can read OpenCode's own sign-in, which the client needs. **Network default-deny for agents is not met.** See [security](security.md). Specialist tools are not integrated.
+**Status:** all 13 Revision 3 skills exist (instructions only; none has been measured). Sandbox limits: agents keep internet access (not this machine's services) and a copy of the access token. **Network default-deny for agents is not met.** See [security](security.md). Specialist tools are not integrated.
 
 ## 8. Budget and operations
 $10 Go, Extra Usage off, no automatic purchases. Quota is a shared normalized allowance. Poll sparingly, reconcile, reserve before parallel launches, stop when accounting is unavailable. 10% monthly reserve, per-task caps of 0.2 / 0.5 / 1 / 2% by level (starting guesses). Free allowance tracked separately; cooldowns honored; **no proxy, account or key rotation.**
