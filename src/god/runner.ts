@@ -102,6 +102,9 @@ export function scrubEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   delete clean.OPENCODE_GO_API_KEY
   delete clean.GODMODE_BOARD
   delete clean.GODMODE_ACTOR
+  // A parent run's task cap must not silently charge a nested, possibly free, round.
+  delete clean.GODMODE_TASK_CAP_USD
+  delete clean.GODMODE_TASK_SINCE
   return clean
 }
 

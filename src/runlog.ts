@@ -12,6 +12,8 @@ export interface RoundLog {
   backend: string
   model: string
   effort: string | null
+  /** This round ran on a free model and was not charged against the task cap. */
+  free: boolean
   agents: {
     actor: string; verified: boolean | null; files: number; touchedTests: boolean; timedOut: boolean; errors: string[]
     skills: string[]; tools: number

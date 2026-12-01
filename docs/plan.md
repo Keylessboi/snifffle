@@ -30,12 +30,12 @@ Candidates are discovered live, not hard-coded. Promotions come and go (two Go f
 ## 4. Router
 **A. Hard filter** (eligibility, privacy, tools, context, permissions, availability, limits, budget). No classifier may change permissions, bypass a refusal or override privacy. **B. Estimate success** per candidate (deterministic, local, free, one paid agent, two peers, larger team) using lower confidence bounds. **C. Cheapest expected whole-task cost among those meeting the quality bar**; otherwise use the best approved option, ask, or abstain. Keep model and session affinity; switch at checkpoints. Reassess after two materially different failed attempts. A provider refusal ends that request and is never rerouted.
 
-**Status:** A is built. B and C are **to build**: today's router is text rules (start level) plus escalation after failed verification. A typed local decision interface with schema validation and fallback is built (loopback only); no model serves it yet.
+**Status:** A is built. B and C are **to build**: today's router is text rules (start level) plus one same-level retry after a real verification failure, then escalation. With `--verify` and Go connected, `gm solve` tries the best qualified free coder first and moves to the paid model at level 1 only after a real free failure; free rounds are not charged against task caps. A typed local decision interface with schema validation and fallback is built (loopback only); no model serves it yet.
 
 ## 5. Collaboration
 One agent by default; a peer only for an independent hypothesis, parallel subtask or real review. Own sessions and worktrees. Board with claims, expiring leases and typed evidence (HYPOTHESIS, FACT, FAIL, DONE) with provenance and sensitivity. Peer claims are not authority; votes are not proof. Merged candidates are re-verified. Four agents stay off until ablations justify them.
 
-**Status:** live: two peers, board, leases, FACT/FAIL/HYPOTHESIS, DONE, verify-gated selection. **To build:** provenance and sensitivity fields, verified promotion of facts, free + paid mixed peers, merge handling.
+**Status:** live: two peers, board, leases, FACT/FAIL/HYPOTHESIS, DONE, verify-gated selection. Free-first sequential rounds (free attempt, then paid) are built. **To build:** provenance and sensitivity fields, verified promotion of facts, simultaneous free + paid mixed peers, merge handling.
 
 ## 6. Context and local hardware
 Stable prefixes, hash-deduplicated reads, incremental diffs, exact errors preserved, full logs archived, deterministic reduction before any model summary. Measure quota saved net of cache effects. Local: a quantized 1.2B utility model and a small decision model; keep 2 GB or more of VRAM free; suggested RAM caps 24 GB inference, 32 GB builds, 16 GB indexes and OS, 28 GB spare.

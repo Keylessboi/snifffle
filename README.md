@@ -19,6 +19,7 @@ DeepSeek V4.1 Flash does the main coding through OpenCode Go. Free models take o
 | Helper agents on rotated free models | live |
 | Two-agent God Mode: separate worktrees, shared board, verify-gated patch | one live run on a three-test toy bug, using the free DeepSeek model |
 | Paid DeepSeek, two agents, high effort | one live run on the same toy bug (off-peak): both passed; the ledger matched the run's token counts exactly, $0.0081 estimated. Usage endpoint still showed 0% (whole percents), so the price estimate is not confirmed against billing |
+| Free-first verified rounds and retry before escalation | tests: first round on the best qualified free coder, one same-level retry after a real failure, free rounds outside task caps |
 | Adaptive escalation, 13 on-demand skills, safe OpenCode updates | tests (escalation); `gm update` has not yet had a newer release to upgrade to |
 
 ## Not done or not verified
@@ -60,6 +61,8 @@ Plain `opencode` now has the harness. For verified, escalating runs on a clean g
 ```bash
 node src/cli.ts solve "describe the task" --repo ../my-project --verify "npm test"
 ```
+
+With `--verify` and OpenCode Go connected, the first round uses the best probed free coder; it moves to the paid model at level 1 only after a real free failure, and `--no-free-first` restores paid-first. After any real verification failure the next round retries once at the same level before escalating. Free rounds are not charged against the task cap.
 
 `--apply` applies a patch only if it passes `--verify`. `--allow-shell` lets agents run commands without asking. Those commands and the verify command run sandboxed (`apt install bubblewrap passt`); it has limits, so read [security](docs/security.md). Give the sandbox extra read-only tools or data with `--sandbox-ro PATH`. Put acceptance checks outside the repository and mount them with `--verify-ro PATH`, which agents cannot see. Mount data read-only at a fixed path with `--mount SRC:/path`. `--gpu` shares the graphics device and a Wayland connection; for programs that need X, `scripts/nested-display.sh` starts a private accelerated display inside the sandbox (`apt install xwayland mesa-utils x11-apps`). Give agents data to work with using `--input DIR` (read-only at `.gm-input/` and kept out of patches).
 

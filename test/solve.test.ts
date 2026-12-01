@@ -6,7 +6,9 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { checkerCrashed, launch, type Launcher } from "../src/god/runner.ts"
 import { failureSignature, solve, type SolveOptions } from "../src/god/solve.ts"
+import type { RoundLog } from "../src/runlog.ts"
 import { loadConfig } from "../src/shared/config.ts"
+import { modelKey, type ModelRef } from "../src/shared/types.ts"
 
 process.env.GODMODE_STATE_DIR = mkdtempSync(join(tmpdir(), "gm-state-"))
 
@@ -34,13 +36,15 @@ const writer = (content: (call: number) => string, seen: string[][] = []): Launc
   }
 }
 
-test("failure feeds back and escalates effort, then agent count", async () => {
+test("a real failure retries once at the same level, then escalates effort and agent count", async () => {
   const seen: string[][] = []
-  const result = await solve(options(writer(() => "wrong\n", seen), { maxRounds: 3 }))
+  const result = await solve(options(writer(() => "wrong\n", seen), { maxRounds: 5 }))
   assert.equal(result.success, false)
-  assert.deepEqual(result.rounds.map((r) => r.decision.level), [1, 2, 3])
-  assert.equal(result.rounds[2]!.result.agents.length, 2)
+  assert.deepEqual(result.rounds.map((r) => r.decision.level), [1, 1, 2, 2, 3])
+  assert.deepEqual(result.rounds.map((r) => r.result.agents.length), [1, 1, 1, 1, 2])
   assert.ok(seen[0]!.includes("opencode-go/m#low"))
+  assert.ok(seen[1]!.includes("opencode-go/m#low"))
+  assert.ok(seen[2]!.includes("opencode-go/m#high"))
   assert.match(seen[1]!.at(-1)!, /previous round failed/)
 })
 
@@ -71,6 +75,76 @@ test("a later round continues from the failed attempt instead of starting over",
   const result = await solve(options(agent))
   assert.deepEqual(seen, ["0\n", "half\n"])
   assert.equal(result.stopped, "verified")
+})
+
+const paidModel: ModelRef = { providerID: "opencode-go", id: "m" }
+const freeA: ModelRef = { providerID: "opencode", id: "free-a" }
+const freeB: ModelRef = { providerID: "opencode", id: "free-b" }
+
+test("free-first fails on a free coder, then starts paid at level 1 from that patch", async () => {
+  const seenModels: string[] = []
+  const seenFiles: string[] = []
+  const logged: RoundLog[] = []
+  const agent: Launcher = async (command, args, opts) => {
+    if (command === "sh") return launch(command, args, opts)
+    seenModels.push(args[args.indexOf("--model") + 1]!)
+    const before = readFileSync(join(opts.cwd, "a.txt"), "utf8")
+    seenFiles.push(before)
+    writeFileSync(join(opts.cwd, "a.txt"), before === "0\n" ? "wrong\n" : "1\n")
+    return { code: 0, timedOut: false, stdout: "", stderr: "" }
+  }
+  const result = await solve(options(agent, {
+    startLevel: 2, maxRounds: 3, freeFirst: { pick: () => freeA, fallbacks: () => [freeA] },
+    recordRun: (run) => logged.push(...run.rounds),
+  }))
+  assert.equal(result.stopped, "verified")
+  assert.deepEqual(result.rounds.map((r) => r.decision.level), [2, 1])
+  assert.deepEqual(seenModels, ["opencode/free-a", "opencode-go/m#low"])
+  assert.deepEqual(seenFiles, ["0\n", "wrong\n"], "the paid round continues from the free patch")
+  assert.deepEqual(logged.map((r) => [r.model, r.free]), [
+    ["opencode/free-a", true], ["opencode-go/m", false],
+  ])
+})
+
+test("a free limit or error moves sideways once, then to paid, without raising the level", async () => {
+  const models: string[] = []
+  const caps: (string | undefined)[] = []
+  let verdicts = 0
+  const agent: Launcher = async (command, args, opts) => {
+    if (command === "sh") return launch(command, args, opts)
+    const model = args[args.indexOf("--model") + 1]!
+    models.push(model)
+    caps.push(opts.env.GODMODE_TASK_CAP_USD)
+    if (model !== modelKey(paidModel) && !model.includes("#")) return { code: 1, timedOut: false, stdout: "", stderr: "Free usage limit reached" }
+    writeFileSync(join(opts.cwd, "a.txt"), "1\n")
+    return { code: 0, timedOut: false, stdout: "", stderr: "" }
+  }
+  const base = options(agent, {
+    maxRounds: 4, startLevel: 2, taskCapPercent: 1,
+    freeFirst: { pick: () => freeA, fallbacks: () => [freeA, freeB] },
+  })
+  base.budget.verdict = async () => {
+    verdicts++
+    return { maxLevel: 4, allowPaid: true, reason: "ok", source: "ledger" }
+  }
+  const result = await solve(base)
+  assert.equal(result.stopped, "verified")
+  assert.deepEqual(models, ["opencode/free-a", "opencode/free-b", "opencode-go/m#low"])
+  assert.deepEqual(result.rounds.map((r) => r.decision.level), [2, 2, 1])
+  assert.deepEqual(caps, [undefined, undefined, "1"], "free rounds are never charged against task caps")
+  assert.equal(verdicts, 1, "the budget is consulted only for the paid round")
+})
+
+test("free-first is ignored without a verify command", async () => {
+  const seen: string[][] = []
+  const logged: RoundLog[] = []
+  const result = await solve(options(writer(() => "1\n", seen), {
+    verify: null, maxRounds: 1, freeFirst: { pick: () => freeA, fallbacks: () => [freeA] },
+    recordRun: (run) => logged.push(...run.rounds),
+  }))
+  assert.equal(result.stopped, "no verify command")
+  assert.ok(seen[0]!.includes("opencode-go/m#low"))
+  assert.equal(logged[0]!.free, false)
 })
 
 test("parallel agents split the remaining task cap, since they cannot see each other's spending", async () => {

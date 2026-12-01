@@ -6,7 +6,7 @@ import { openBudget } from "./budget/index.ts"
 import { doctor } from "./doctor.ts"
 import { update } from "./update.ts"
 import { parseMount, sandboxAvailable } from "./god/sandbox.ts"
-import { solve } from "./god/solve.ts"
+import { solve, type FreeFirst } from "./god/solve.ts"
 import { applyPatch, cleanup, runRound } from "./god/runner.ts"
 import { openRunLog } from "./runlog.ts"
 import { install, uninstall, writeTimerUnits } from "./install.ts"
@@ -27,7 +27,7 @@ const HELP = `gm <command>
   rotate [--limit N]        refresh free-model catalogs and probe new or changed models
   route "<task>"            show the level the router would start at
   solve "<task>" [--repo DIR] [--verify CMD] [--apply] [--allow-shell] [--level 1-4]
-                 [--rounds N] [--model provider/id] [--keep] [--task-cap PERCENT]
+                 [--rounds N] [--model provider/id] [--keep] [--task-cap PERCENT] [--no-free-first]
                  [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--mount SRC:DST]... [--gpu] [--seed PATCH] [--allow-binary] [--no-sandbox] [--store-task]   (alias: run)
   verify --repo DIR --seed PATCH --verify CMD [--verify-ro PATH]... [--input DIR]... [--apply]
                             check a saved patch again without calling any model
@@ -43,7 +43,7 @@ const { values, positionals } = parseArgs({
   options: {
     repo: { type: "string" }, verify: { type: "string" }, apply: { type: "boolean" }, "allow-shell": { type: "boolean" },
     level: { type: "string" }, rounds: { type: "string" }, model: { type: "string" }, keep: { type: "boolean" },
-    "task-cap": { type: "string" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, gpu: { type: "boolean" }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
+    "task-cap": { type: "string" }, "no-free-first": { type: "boolean" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, gpu: { type: "boolean" }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
     reason: { type: "string" }, limit: { type: "string" }, opencode: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" },
   },
 })
@@ -160,6 +160,15 @@ async function main() {
         : chooseDefault(config.primary, config.primaryFallback, connected, rotation)
       if (!model || !available.has(modelKey(model))) throw new Error(`Model ${model ? modelKey(model) : "(none)"} is not available in OpenCode`)
       const free = rotation.isFree(model)
+      // With a real acceptance check and Go connected, try a qualified free coder before paying.
+      const freeProviders = (["opencode", "opencode-go"] as ProviderID[]).filter((p) => connected.has(p))
+      const freeFirst: FreeFirst | undefined = values["no-free-first"] || !values.verify || !connected.has("opencode-go")
+        ? undefined
+        : {
+            pick: () => rotation.pick("worker", freeProviders),
+            fallbacks: () => rotation.fallbacks("worker", freeProviders),
+            recordFailure: (ref, kind) => rotation.recordOutcome(ref, { ok: false, kind }),
+          }
       // Anything that executes model-written code is sandboxed unless the user says otherwise.
       const sandbox = !values["no-sandbox"] && Boolean(values["allow-shell"] || values.verify)
       if (sandbox && !sandboxAvailable())
@@ -174,7 +183,7 @@ async function main() {
         storeTaskText: values["store-task"] ?? false, harnessVersion,
         ...(taskCap !== undefined ? { taskCapPercent: taskCap } : {}),
         repo: values.repo ?? process.cwd(), task, verify: values.verify ?? null, model, config, budget,
-        paid: !free,
+        paid: !free, ...(freeFirst ? { freeFirst } : {}),
         // The efforts DeepSeek V4.1 Flash lists in both live catalogs; other models get no variant.
         efforts: model.id.startsWith("deepseek-v4.1-flash") ? ["low", "high", "max"] : [],
         allowShell: values["allow-shell"] ?? false, apply: values.apply ?? false, keep: values.keep ?? false,

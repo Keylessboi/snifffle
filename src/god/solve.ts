@@ -9,6 +9,16 @@ import { modelKey, type Level, type ModelRef } from "../shared/types.ts"
 import { taskHash, type RoundLog, type RunLog } from "../runlog.ts"
 import { applyPatch, checkerCrashed, cleanup, runRound, type Launcher, type RoundResult } from "./runner.ts"
 
+/** Free models offered to the first round of a verified solve. */
+export interface FreeFirst {
+  /** The best qualified free coder, or null when none is ready. */
+  pick(): ModelRef | null
+  /** Ranked free alternatives, best first. The first round's model may appear here too. */
+  fallbacks(): ModelRef[]
+  /** Rotation feedback for a free attempt that ended before producing any patch. */
+  recordFailure?(model: ModelRef, kind: "rate-limit" | "error"): void
+}
+
 export interface SolveOptions {
   repo: string
   task: string
@@ -16,6 +26,11 @@ export interface SolveOptions {
   model: ModelRef
   /** True when requests to `model` draw on the subscription allowance. */
   paid: boolean
+  /**
+   * Use a qualified free coder for the first verified round. The caller enables this only when Go
+   * is connected; without a verify command it is ignored.
+   */
+  freeFirst?: FreeFirst
   /** Reasoning efforts the model accepts; others are not requested. */
   efforts: string[]
   config: Config
@@ -71,13 +86,42 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
 
   let feedback: string | undefined
   let seed = options.seedPatch
-  let signature: string | undefined
   let cost = 0
   let stopped = "round limit reached"
   let success = false
+  let roundModel = options.model
+  let roundPaid = options.paid
+  let viaFreeFirst = false
+  let freeFallbackUsed = false
+  let failuresAtLevel = 0
+  const freeTried = new Set<string>()
+  const modelsUsed = new Set<string>()
+
+  const safely = <T>(read: () => T, fallback: T): T => { try { return read() } catch { return fallback } }
+  const useFree = (model: ModelRef) => {
+    roundModel = model
+    roundPaid = false
+    viaFreeFirst = true
+    freeTried.add(modelKey(model))
+  }
+  const usePaid = (level: Level, reasons: string[]) => {
+    roundModel = options.model
+    roundPaid = options.paid
+    viaFreeFirst = false
+    failuresAtLevel = 0
+    decision = { level, reasons, backend: decision.backend }
+  }
+
+  if (options.freeFirst && options.verify) {
+    const first = safely(() => options.freeFirst!.pick(), null)
+    if (first) {
+      useFree(first)
+      decision = { ...decision, reasons: [...decision.reasons, `free-first: ${modelKey(first)}`] }
+    }
+  }
 
   while (rounds.length < options.maxRounds) {
-    if (options.paid) {
+    if (roundPaid) {
       const verdict = await budget.verdict()
       if (!verdict.allowPaid) { stopped = `budget: ${verdict.reason}`; break }
       decision = clamp(decision, verdict, config.god.maxAgents)
@@ -90,19 +134,21 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       decision = { ...decision, level: Math.min(decision.level, 3) as Level }
     }
     if (decision.level === 0) { stopped = "budget allows no cloud inference"; break }
-    if (options.paid && cost >= capUsd(decision.level)) {
+    if (roundPaid && cost >= capUsd(decision.level)) {
       stopped = `task cap: spent about $${cost.toFixed(4)} of $${capUsd(decision.level).toFixed(2)} allowed at level ${decision.level}`
       break
     }
 
     const agents = Math.max(1, agentsFor(decision.level, config.god.maxAgents))
     const wanted = effortFor(decision.level)
-    const effort = wanted && options.efforts.includes(wanted) ? wanted : undefined
-    log(`round ${rounds.length + 1}: level ${decision.level}, ${agents} agent(s), ${modelKey(options.model)}${effort ? ` #${effort}` : ""} (${decision.reasons.join("; ")})`)
+    // Free-first models are not known to support the paid model's effort variants.
+    const effort = viaFreeFirst ? undefined : wanted && options.efforts.includes(wanted) ? wanted : undefined
+    log(`round ${rounds.length + 1}: level ${decision.level}, ${agents} agent(s), ${modelKey(roundModel)}${effort ? ` #${effort}` : ""}${viaFreeFirst ? " [free-first]" : ""} (${decision.reasons.join("; ")})`)
+    modelsUsed.add(modelKey(roundModel))
 
     const roundStarted = Date.now()
     const result = await runRound({
-      repo: options.repo, task: options.task, agents, model: options.model, verify: options.verify,
+      repo: options.repo, task: options.task, agents, model: roundModel, verify: options.verify,
       allowShell: options.allowShell, timeoutMs: config.god.agentTimeoutMinutes * 60_000,
       ...(effort ? { effort } : {}), ...(feedback ? { feedback } : {}),
       ...(options.launcher ? { launcher: options.launcher } : {}),
@@ -115,20 +161,21 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       ...(options.sandbox ? { sandbox: true, sandboxReadOnly: options.sandboxReadOnly ?? [], verifyReadOnly: options.verifyReadOnly ?? [] } : {}),
       // The plugin enforces what is left of the cap while the agents are still running. Each agent has a
       // private ledger and cannot see its peers' spending, so each gets an equal share.
-      ...(options.paid ? { agentEnv: { GODMODE_TASK_CAP_USD: String((capUsd(decision.level) - cost) / agents), GODMODE_TASK_SINCE: String(roundStarted) } } : {}),
+      ...(roundPaid ? { agentEnv: { GODMODE_TASK_CAP_USD: String((capUsd(decision.level) - cost) / agents), GODMODE_TASK_SINCE: String(roundStarted) } } : {}),
     })
+    const freeRound = viaFreeFirst || !roundPaid
     rounds.push({ decision, result })
     logged.push({
-      level: decision.level, reasons: decision.reasons, backend: decision.backend, model: modelKey(options.model), effort: effort ?? null,
+      level: decision.level, reasons: decision.reasons, backend: decision.backend, model: modelKey(roundModel), effort: effort ?? null, free: freeRound,
       winner: result.winner?.actor ?? null, startedAt: roundStarted, endedAt: Date.now(),
       agents: result.agents.map((a) => ({
         actor: a.actor, verified: a.verified, files: a.files.length, touchedTests: a.touchedTests, timedOut: a.timedOut,
         errors: a.errors.slice(0, 3), skills: a.skills, tools: a.tools, tokens: a.tokens,
-        costUsd: options.paid ? budget.costOf(options.model, a.tokens) ?? 0 : 0,
+        costUsd: roundPaid ? budget.costOf(roundModel, a.tokens) ?? 0 : 0,
       })),
     })
     for (const agent of result.agents) {
-      cost += options.paid ? budget.costOf(options.model, agent.tokens) ?? 0 : 0
+      cost += roundPaid ? budget.costOf(roundModel, agent.tokens) ?? 0 : 0
       log(`  ${agent.actor}: ${agent.files.length} file(s) changed, verify=${agent.verified}${agent.timedOut ? ", timed out" : ""}${agent.errors.length ? `, error: ${agent.errors[0]!.slice(0, 200)}` : ""}`)
     }
     log(`  ${result.reason}`)
@@ -146,25 +193,52 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
     }
     // A run that never reached the model says nothing about task difficulty: stop, do not escalate.
     if (result.agents.every((a) => !a.patch && a.errors.length)) {
-      stopped = result.agents.some((a) => isRateLimit({ message: a.errors.join(" ") })) ? "model rate limit" : "all agents errored"
+      const rateLimited = result.agents.some((a) => isRateLimit({ message: a.errors.join(" ") }))
+      if (viaFreeFirst) {
+        safely(() => { options.freeFirst?.recordFailure?.(roundModel, rateLimited ? "rate-limit" : "error") }, undefined)
+        // Free limits and crashes are not evidence about difficulty. Try one fallback, then go paid.
+        const alternate = !freeFallbackUsed
+          ? safely(() => options.freeFirst?.fallbacks() ?? [], []).find((m) => !freeTried.has(modelKey(m)))
+          : undefined
+        if (alternate) {
+          freeFallbackUsed = true
+          useFree(alternate)
+          decision = { ...decision, reasons: [...decision.reasons, `free fallback: ${modelKey(alternate)}`] }
+        } else {
+          usePaid(1, ["free model unavailable; paid first round"])
+        }
+        continue
+      }
+      stopped = rateLimited ? "model rate limit" : "all agents errored"
       break
     }
     const failed = result.agents.find((a) => a.patch && !a.rejected) ?? result.agents[0]!
     // Keep paid-for work: the next round continues from this attempt. A rejected patch is never reused.
     if (failed.patch && !failed.rejected) seed = join(result.runDir, `${failed.actor}.patch`)
-    const next = failureSignature(failed.verifyOutput)
-    const stepped = escalate(decision.level, { failedRounds: rounds.length, repeatedFailure: next === signature })
-    signature = next
     feedback = failed.verifyOutput || `(the verify command "${options.verify}" failed without printing anything)`
+    if (viaFreeFirst) {
+      // A real free failure starts the paid phase at level 1, from the free attempt's patch.
+      usePaid(1, ["free model failed verification; paid retry"])
+      continue
+    }
+    failuresAtLevel++
+    if (failuresAtLevel < 2) {
+      // One same-level retry with the failure output and the previous patch.
+      decision = { ...decision, reasons: ["same-level retry after verification failure"] }
+      continue
+    }
+    if (decision.level >= 4) { stopped = "already at the highest level"; break }
+    const stepped = escalate(decision.level, { failedRounds: 1, repeatedFailure: false })
     if (!stepped) { stopped = "already at the highest level"; break }
     decision = stepped
+    failuresAtLevel = 0
   }
 
   budget.recordTask({
     id, level: Math.max(0, ...rounds.map((r) => r.decision.level)) as Level,
     agents: Math.max(0, ...rounds.map((r) => r.result.agents.length)), startedAt: started, endedAt: Date.now(),
     costUsd: cost, testsPassed: options.verify && rounds.length ? success : null, accepted: null,
-    models: [modelKey(options.model)],
+    models: [...modelsUsed],
   })
   save(success, stopped, cost)
   if (!options.keep) for (const round of rounds) await cleanup(options.repo, round.result)
