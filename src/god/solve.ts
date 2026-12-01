@@ -8,6 +8,7 @@ import type { Config } from "../shared/config.ts"
 import { modelKey, type Level, type ModelRef } from "../shared/types.ts"
 import { taskHash, type RoundLog, type RunLog } from "../runlog.ts"
 import { checkChecker, checkerTable, type CheckerPatches } from "./checker.ts"
+import { runResearch, type ResearchReport } from "./research.ts"
 import { applyPatch, checkerCrashed, cleanup, runRound, type Launcher, type RoundResult } from "./runner.ts"
 
 /** Free models offered to the first round of a verified solve. */
@@ -54,6 +55,8 @@ export interface SolveOptions {
   /** Prove the acceptance check with these patches before starting any model round. */
   checkerGood?: string
   checkerBad?: string[]
+  /** One read-only research round before the first build round; "only" stops after it. Off unless the caller asks. */
+  research?: boolean | "only"
   /** Written to the run log, for grouped benchmark runs. */
   label?: string | null
   allowBinary?: boolean
@@ -67,7 +70,13 @@ export interface SolveOptions {
 /** The paid model's monthly allowance in USD, so one percent of it is one dollar. */
 const ALLOWANCE_USD = 100
 
-export interface SolveResult { id: string; success: boolean; stopped: string; rounds: { decision: Decision; result: RoundResult }[] }
+export interface SolveResult {
+  id: string
+  success: boolean
+  stopped: string
+  rounds: { decision: Decision; result: RoundResult }[]
+  research: ResearchReport | null
+}
 
 /** Timings, addresses and temp paths differ between identical failures. */
 export const failureSignature = (output: string) =>
@@ -79,11 +88,16 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
   const rounds: SolveResult["rounds"] = []
   const id = randomUUID()
   const logged: RoundLog[] = []
+  const safely = <T>(read: () => T, fallback: T): T => { try { return read() } catch { return fallback } }
+  let research: ResearchReport | null = null
+  let researchBrief: string | undefined
+  let cost = 0
+  const modelsUsed = new Set<string>()
   const capUsd = (level: Level) => (options.taskCapPercent ?? config.budget.taskCapPercent[level] ?? 0) / 100 * ALLOWANCE_USD
   const save = (success: boolean, stopped: string, cost: number) => options.recordRun?.({
     id, startedAt: started, endedAt: Date.now(), taskHash: taskHash(options.task), task: options.storeTaskText ? options.task : null,
     harnessVersion: options.harnessVersion ?? "unknown", label: options.label ?? null,
-    success, stopped, costUsd: cost, rounds: logged, verdict: null, verdictReason: null,
+    success, stopped, costUsd: cost, rounds: logged, research, verdict: null, verdictReason: null,
   })
   if (options.checkerGood) {
     if (!options.verify) throw new Error("checker validation needs a --verify command")
@@ -102,7 +116,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
         costUsd: 0, testsPassed: null, accepted: null, models: [],
       })
       save(false, reason, 0)
-      return { id, success: false, stopped: reason, rounds: [] }
+      return { id, success: false, stopped: reason, rounds: [], research }
     }
   }
   let decision: Decision = options.startLevel !== undefined
@@ -113,7 +127,6 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
 
   let feedback: string | undefined
   let seed = options.seedPatch
-  let cost = 0
   let stopped = "round limit reached"
   let success = false
   let roundModel = options.model
@@ -122,9 +135,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
   let freeFallbackUsed = false
   let failuresAtLevel = 0
   const freeTried = new Set<string>()
-  const modelsUsed = new Set<string>()
 
-  const safely = <T>(read: () => T, fallback: T): T => { try { return read() } catch { return fallback } }
   const useFree = (model: ModelRef) => {
     roundModel = model
     roundPaid = false
@@ -139,12 +150,61 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
     decision = { level, reasons, backend: decision.backend }
   }
 
-  if (options.freeFirst && options.verify) {
-    const first = safely(() => options.freeFirst!.pick(), null)
-    if (first) {
-      useFree(first)
-      decision = { ...decision, reasons: [...decision.reasons, `free-first: ${modelKey(first)}`] }
+  const wantsResearch = options.research === true || options.research === "only"
+  // The same free choice serves research and, when there is an acceptance check, the first build round.
+  const firstFree = wantsResearch || options.verify ? safely(() => options.freeFirst?.pick() ?? null, null) : null
+  if (wantsResearch) {
+    const researchModel = firstFree ?? options.model
+    const researchPaid = !firstFree && options.paid
+    let skip: string | null = null
+    if (researchPaid) {
+      try {
+        const verdict = await budget.verdict()
+        if (!verdict.allowPaid) skip = `budget: ${verdict.reason}`
+      } catch (error) { skip = `budget check failed: ${String(error instanceof Error ? error.message : error).slice(0, 200)}` }
     }
+    if (skip) {
+      research = { ran: false, model: modelKey(researchModel), costUsd: 0, briefChars: 0, reason: skip, briefPath: null, rateLimited: false, brief: null, runDir: null }
+      log(`research: skipped (${skip})`)
+    } else {
+      try {
+        const report = await runResearch({
+          repo: options.repo, task: options.task, model: researchModel, paid: researchPaid,
+          ...(firstFree ? {} : { effort: "low" }),
+          timeoutMs: config.god.agentTimeoutMinutes * 60_000,
+          launcher: options.launcher, costOf: (model, tokens) => budget.costOf(model, tokens),
+          sandbox: options.sandbox, sandboxReadOnly: options.sandboxReadOnly, inputs: options.inputs,
+          fixedMounts: options.fixedMounts, gpu: options.gpu,
+          onLedger: (entries) => { for (const e of entries) budget.record?.(e.sessionID, e.model, e.tokens, e.atMs, e.requestId) },
+        })
+        research = report
+        cost += report.costUsd
+        modelsUsed.add(report.model)
+        researchBrief = report.brief ?? undefined
+        log(report.brief
+          ? `research: ${report.model}, ${report.briefChars} char brief saved to ${report.briefPath}`
+          : `research: no usable brief (${report.reason}); continuing without it`)
+        if (!report.brief && firstFree)
+          safely(() => { options.freeFirst?.recordFailure?.(firstFree, report.rateLimited ? "rate-limit" : "error") }, undefined)
+      } catch (error) {
+        const reason = String(error instanceof Error ? error.message : error).slice(0, 300)
+        research = { ran: false, model: modelKey(researchModel), costUsd: 0, briefChars: 0, reason, briefPath: null, rateLimited: false, brief: null, runDir: null }
+        log(`research: failed (${reason}); continuing without a brief`)
+      }
+    }
+  }
+  if (options.research === "only") {
+    budget.recordTask({
+      id, level: 0, agents: research?.brief ? 1 : 0, startedAt: started, endedAt: Date.now(),
+      costUsd: cost, testsPassed: null, accepted: null, models: [...modelsUsed],
+    })
+    save(false, "research only", cost)
+    return { id, success: false, stopped: "research only", rounds: [], research }
+  }
+
+  if (options.freeFirst && options.verify && firstFree) {
+    useFree(firstFree)
+    decision = { ...decision, reasons: [...decision.reasons, `free-first: ${modelKey(firstFree)}`] }
   }
 
   while (rounds.length < options.maxRounds) {
@@ -178,6 +238,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       repo: options.repo, task: options.task, agents, model: roundModel, verify: options.verify,
       allowShell: options.allowShell, timeoutMs: config.god.agentTimeoutMinutes * 60_000,
       ...(effort ? { effort } : {}), ...(feedback ? { feedback } : {}),
+      ...(researchBrief ? { researchBrief } : {}),
       ...(options.launcher ? { launcher: options.launcher } : {}),
       ...(options.inputs ? { inputs: options.inputs } : {}),
       ...(options.fixedMounts ? { fixedMounts: options.fixedMounts } : {}),
@@ -269,5 +330,5 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
   })
   save(success, stopped, cost)
   if (!options.keep) for (const round of rounds) await cleanup(options.repo, round.result)
-  return { id, success, stopped, rounds }
+  return { id, success, stopped, rounds, research }
 }

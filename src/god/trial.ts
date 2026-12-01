@@ -121,7 +121,7 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
           repo: task.repo, task: task.prompt, verify: task.verify,
           model: options.model, paid: options.paid, efforts: [],
           config: options.config, budget: options.budget, launcher: options.launcher,
-          startLevel: 1, maxRounds: 1, apply: false, keep: options.keep ?? false,
+          startLevel: 1, maxRounds: 1, research: false, apply: false, keep: options.keep ?? false,
           allowShell: options.allowShell ?? false, sandbox: options.sandbox, label: options.label ?? null,
           harnessVersion: options.harnessVersion, log: options.log,
           recordRun: record,
@@ -138,7 +138,7 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
         if (!logged.length) record({
           id: randomUUID(), startedAt: started, endedAt: Date.now(), taskHash: taskHash(task.prompt), task: null,
           harnessVersion: options.harnessVersion ?? "unknown", label: options.label ?? null,
-          success: false, stopped, costUsd: 0, rounds: [], verdict: null, verdictReason: null,
+          success: false, stopped, costUsd: 0, rounds: [], research: null, verdict: null, verdictReason: null,
         })
       }
       // A free model's limit is an availability fact, not evidence that the task was solved wrong.

@@ -35,7 +35,7 @@ Candidates are discovered live, not hard-coded. Promotions come and go (two Go f
 ## 5. Collaboration
 One agent by default; a peer only for an independent hypothesis, parallel subtask or real review. Own sessions and worktrees. Board with claims, expiring leases and typed evidence (HYPOTHESIS, FACT, FAIL, DONE) with provenance and sensitivity. Peer claims are not authority; votes are not proof. Merged candidates are re-verified. Four agents stay off until ablations justify them.
 
-**Status:** live: two peers, board, leases, FACT/FAIL/HYPOTHESIS, DONE, verify-gated selection. Free-first sequential rounds (free attempt, then paid) are built. **To build:** provenance and sensitivity fields, verified promotion of facts, simultaneous free + paid mixed peers, merge handling.
+**Status:** live: two peers, board, leases, FACT/FAIL/HYPOTHESIS, DONE, verify-gated selection. Free-first sequential rounds (free attempt, then paid) are built. A read-only researcher now runs once before the first build round and its sourced brief is quoted to workers as data to verify (tests only; no measured benefit yet). **To build:** provenance and sensitivity fields, verified promotion of facts, simultaneous free + paid mixed peers, merge handling.
 
 ## 6. Context and local hardware
 Stable prefixes, hash-deduplicated reads, incremental diffs, exact errors preserved, full logs archived, deterministic reduction before any model summary. Measure quota saved net of cache effects. Local: a quantized 1.2B utility model and a small decision model; keep 2 GB or more of VRAM free; suggested RAM caps 24 GB inference, 32 GB builds, 16 GB indexes and OS, 28 GB spare.

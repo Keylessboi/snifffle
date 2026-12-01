@@ -30,6 +30,7 @@ const HELP = `gm <command>
   route "<task>"            show the level the router would start at
   solve "<task>" [--repo DIR] [--verify CMD] [--apply] [--allow-shell] [--level 1-4]
                  [--rounds N] [--model provider/id] [--keep] [--task-cap PERCENT] [--no-free-first]
+                  [--no-research | --research only]  (a read-only brief precedes the first build round)
                  [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--mount SRC:DST]... [--gpu] [--seed PATCH] [--allow-binary] [--no-sandbox] [--store-task]
                  [--checker-good PATCH] [--checker-bad PATCH]...   (alias: run)
   verify --repo DIR --seed PATCH --verify CMD [--verify-ro PATH]... [--input DIR]... [--apply]
@@ -50,7 +51,7 @@ const { values, positionals } = parseArgs({
   options: {
     repo: { type: "string" }, verify: { type: "string" }, apply: { type: "boolean" }, "allow-shell": { type: "boolean" },
     level: { type: "string" }, rounds: { type: "string" }, model: { type: "string" }, keep: { type: "boolean" },
-    "task-cap": { type: "string" }, "no-free-first": { type: "boolean" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, gpu: { type: "boolean" }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
+    "task-cap": { type: "string" }, "no-free-first": { type: "boolean" }, research: { type: "string" }, "no-research": { type: "boolean" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, gpu: { type: "boolean" }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
     good: { type: "string" }, bad: { type: "string", multiple: true },
     "checker-good": { type: "string" }, "checker-bad": { type: "string", multiple: true },
     tasks: { type: "string" }, repeats: { type: "string" }, label: { type: "string" },
@@ -203,6 +204,9 @@ async function main() {
       if (!task) throw new Error("solve needs a task description")
       if (values["checker-bad"]?.length && !values["checker-good"]) throw new Error("--checker-bad needs --checker-good")
       if (values["checker-good"] && !values.verify) throw new Error("checker validation needs --verify CMD")
+      if (values["no-research"] && values.research !== undefined) throw new Error("--no-research and --research cannot be combined")
+      if (values.research !== undefined && values.research !== "only") throw new Error("--research accepts only 'only'")
+      const research: boolean | "only" = values["no-research"] ? false : values.research === "only" ? "only" : true
       await rotation.refresh()
       const available = await openCodeModels()
       const connected = new Set([...available].map((m) => m.split("/")[0]!))
@@ -212,9 +216,9 @@ async function main() {
         : chooseDefault(config.primary, config.primaryFallback, connected, rotation)
       if (!model || !available.has(modelKey(model))) throw new Error(`Model ${model ? modelKey(model) : "(none)"} is not available in OpenCode`)
       const free = rotation.isFree(model)
-      // With a real acceptance check and Go connected, try a qualified free coder before paying.
+      // A qualified free coder serves research, and (with a check) the first build round too.
       const freeProviders = (["opencode", "opencode-go"] as ProviderID[]).filter((p) => connected.has(p))
-      const freeFirst: FreeFirst | undefined = values["no-free-first"] || !values.verify || !connected.has("opencode-go")
+      const freeFirst: FreeFirst | undefined = values["no-free-first"] || !connected.has("opencode-go")
         ? undefined
         : {
             pick: () => rotation.pick("worker", freeProviders),
@@ -236,7 +240,7 @@ async function main() {
         storeTaskText: values["store-task"] ?? false, harnessVersion,
         ...(taskCap !== undefined ? { taskCapPercent: taskCap } : {}),
         repo: values.repo ?? process.cwd(), task, verify: values.verify ?? null, model, config, budget,
-        paid: !free, ...(freeFirst ? { freeFirst } : {}),
+        paid: !free, ...(freeFirst ? { freeFirst } : {}), research,
         // The efforts DeepSeek V4.1 Flash lists in both live catalogs; other models get no variant.
         efforts: model.id.startsWith("deepseek-v4.1-flash") ? ["low", "high", "max"] : [],
         allowShell: values["allow-shell"] ?? false, apply: values.apply ?? false, keep: values.keep ?? false,
@@ -248,9 +252,13 @@ async function main() {
       print({
         id: result.id.slice(0, 8),
         success: result.success, stopped: result.stopped,
+        research: result.research ? {
+          ran: result.research.ran, model: result.research.model, costUsd: result.research.costUsd,
+          briefChars: result.research.briefChars, reason: result.research.reason,
+        } : null,
         runs: result.rounds.map((r) => ({ level: r.decision.level, dir: r.result.runDir, winner: r.result.winner?.actor ?? null })),
       })
-      process.exitCode = result.success || !values.verify ? 0 : 1
+      process.exitCode = result.success || !values.verify || research === "only" ? 0 : 1
       return
     }
     throw new Error(`Unknown command "${command}"\n${HELP}`)

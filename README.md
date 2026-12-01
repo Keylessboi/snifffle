@@ -22,6 +22,7 @@ DeepSeek V4.1 Flash does the main coding through OpenCode Go. Free models take o
 | Free-first verified rounds and retry before escalation | tests: first round on the best qualified free coder, one same-level retry after a real failure, free rounds outside task caps |
 | Adaptive escalation, 13 on-demand skills, safe OpenCode updates | tests (escalation); `gm update` has not yet had a newer release to upgrade to |
 | Checker preflight and fixed-model trials | tests with a fake launcher: a bad check stops `solve` before any model call; a trial never escalates or applies patches |
+| Read-only research before building | tests with a fake launcher: sourced brief saved and quoted to workers, free helper or low-effort paid model; limit never blocks the build |
 
 ## Not done or not verified
 
@@ -64,6 +65,8 @@ node src/cli.ts solve "describe the task" --repo ../my-project --verify "npm tes
 ```
 
 With `--verify` and OpenCode Go connected, the first round uses the best probed free coder; it moves to the paid model at level 1 only after a real free failure, and `--no-free-first` restores paid-first. After any real verification failure the next round retries once at the same level before escalating. Free rounds are not charged against the task cap.
+
+`solve` begins with one read-only research round: the free helper when one is qualified, otherwise the round's model at low effort. Its brief is saved as `research.md` in the run folder and quoted to every build agent as advice to verify, not as instructions. A failed or limited research round is logged and ignored; `--no-research` skips it, `--research only` stops after it. Research is charged like any round (free models cost nothing).
 
 `--apply` applies a patch only if it passes `--verify`. `--allow-shell` lets agents run commands without asking. Those commands and the verify command run sandboxed (`apt install bubblewrap passt`); it has limits, so read [security](docs/security.md). Give the sandbox extra read-only tools or data with `--sandbox-ro PATH`. Put acceptance checks outside the repository and mount them with `--verify-ro PATH`, which agents cannot see. Mount data read-only at a fixed path with `--mount SRC:/path`. `--gpu` shares the graphics device and a Wayland connection; for programs that need X, `scripts/nested-display.sh` starts a private accelerated display inside the sandbox (`apt install xwayland mesa-utils x11-apps`). Give agents data to work with using `--input DIR` (read-only at `.gm-input/` and kept out of patches).
 

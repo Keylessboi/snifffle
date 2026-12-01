@@ -46,6 +46,19 @@ export interface GoUsage { rolling: UsageWindow; weekly: UsageWindow; monthly: U
 /** 0 local tools, 1 flash, 2 flash high effort, 3 two agents, 4 up to four agents. */
 export type Level = 0 | 1 | 2 | 3 | 4
 
+/** What a solve run records about its optional pre-build research round. */
+export interface ResearchRecord {
+  ran: boolean
+  /** provider/id of the model asked to research, even when the round did not produce a brief. */
+  model: string | null
+  costUsd: number
+  /** Size of the brief that was saved, or zero when there was none. */
+  briefChars: number
+  /** Why research was skipped, failed or produced no usable brief. */
+  reason: string
+  briefPath: string | null
+}
+
 export interface BudgetVerdict {
   maxLevel: Level
   /** False means paid inference must not be sent. */

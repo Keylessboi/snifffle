@@ -37,7 +37,7 @@ export default { id: "gm-canary", async setup(ctx) {
 
 type Entry = { hook: string; tools?: string[]; results?: { length: number; capped: boolean; pointer: boolean }[] }
 
-export function judge(open: Entry[], blocked: Record<string, Entry[]>, ledgerRows: number): Check[] {
+export function judge(open: Entry[], blocked: Record<string, Entry[]>, ledgerRows: number, textEvents: boolean): Check[] {
   const fired = (name: string) => open.some((e) => e.hook === name)
   const results = open.flatMap((e) => e.results ?? [])
   const checks: Check[] = ["experimental.model.resolve", "model.request", "context", "http.response", "execute.after"]
@@ -47,6 +47,7 @@ export function judge(open: Entry[], blocked: Record<string, Entry[]>, ledgerRow
     { name: "long tool output is capped", ok: results.some((r) => r.capped), detail: "" },
     { name: "repeated tool output is deduplicated", ok: results.some((r) => r.pointer), detail: "needs the model to call the canary tool twice" },
     { name: "token events reach the budget ledger", ok: ledgerRows > 0, detail: `${ledgerRows} row(s)` },
+    { name: "assistant text reaches JSON output", ok: textEvents, detail: "the research brief is read from text events" },
   )
   for (const [hook, entries] of Object.entries(blocked)) checks.push({
     name: `throwing in ${hook} prevents the request`,
@@ -82,14 +83,22 @@ export async function doctor(binary = "opencode", model?: string): Promise<{ ver
     writeFileSync(join(dirs.project!, ".opencode", "plugins", "canary.js"), canary(log))
     await promisify(execFile)("git", ["init", "-q"], { cwd: dirs.project! })
 
-    const run = async (block: string): Promise<Entry[]> => {
+    const run = async (block: string): Promise<{ entries: Entry[]; text: boolean }> => {
       writeFileSync(log, "")
-      await launch(binary, ["run", "--standalone", "--format", "json", "-m", chosen!,
+      const result = await launch(binary, ["run", "--standalone", "--format", "json", "-m", chosen!,
         "Call the gm_canary_big tool. When it returns, call gm_canary_big a second time. Then reply OK."],
         { cwd: dirs.project!, env: { ...env, GM_CANARY_BLOCK: block }, timeoutMs: 240_000 })
-      return readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Entry)
+      const entries = readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Entry)
+      const text = result.stdout.split("\n").some((line) => {
+        try {
+          const event = JSON.parse(line)
+          return event?.type === "text" && typeof event.part?.text === "string" && event.part.text.trim().length > 0
+        } catch { return false }
+      })
+      return { entries, text }
     }
-    const open = await run("")
+    const openRun = await run("")
+    const open = openRun.entries
     let ledgerRows = 0
     try {
       const { DatabaseSync } = await import("node:sqlite")
@@ -98,8 +107,8 @@ export async function doctor(binary = "opencode", model?: string): Promise<{ ver
       db.close()
     } catch { /* no ledger means the check fails */ }
     const blocked: Record<string, Entry[]> = {}
-    for (const hook of ["experimental.model.resolve", "model.request"]) blocked[hook] = await run(hook)
-    const checks = judge(open, blocked, ledgerRows)
+    for (const hook of ["experimental.model.resolve", "model.request"]) blocked[hook] = (await run(hook)).entries
+    const checks = judge(open, blocked, ledgerRows, openRun.text)
     return { version, checks, ok: checks.every((c) => c.ok) }
   } finally {
     rmSync(root, { recursive: true, force: true })

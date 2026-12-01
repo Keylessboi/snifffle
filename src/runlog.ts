@@ -5,6 +5,7 @@ import { chmodSync } from "node:fs"
 import { join } from "node:path"
 import { openDb } from "./shared/db.ts"
 import { stateDir } from "./shared/paths.ts"
+import type { ResearchRecord } from "./shared/types.ts"
 
 export interface RoundLog {
   level: number
@@ -39,6 +40,8 @@ export interface RunLog {
   stopped: string
   costUsd: number
   rounds: RoundLog[]
+  /** null when the caller did not ask for research; otherwise what the round produced. */
+  research: ResearchRecord | null
   verdict: "accepted" | "rejected" | null
   verdictReason: string | null
 }
