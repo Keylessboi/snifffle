@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { copyAccessOnly, createProfile, destroyProfile, readAgentLedger, reapProfiles } from "../src/god/profile.ts"
 import { launch, runRound, type Launcher } from "../src/god/runner.ts"
-import { sandboxAvailable, sandboxCommand } from "../src/god/sandbox.ts"
+import { parseMount, sandboxAvailable, sandboxCommand } from "../src/god/sandbox.ts"
 
 process.env.GODMODE_STATE_DIR = mkdtempSync(join(tmpdir(), "gm-state-"))
 const skip = sandboxAvailable() ? false : "bubblewrap or pasta is not available"
@@ -156,6 +156,23 @@ test("a worktree inside the replaced state folder stays visible", { skip }, asyn
   assert.equal(out.code, 0, out.stderr)
   assert.doesNotMatch(out.stdout, /HOST/)
   assert.equal(readFileSync(join(tree, "made.txt"), "utf8"), "ok\n")
+})
+
+test("fixed mounts may not cover protected paths", () => {
+  const data = scratch()
+  assert.equal(parseMount(`${data}:/opt/game`).target, "/opt/game")
+  for (const target of ["/", "/usr", "/etc/x", "/proc/1", "/run/x", homedir(), `${homedir()}/.ssh`, project, "/usr/share/../../etc", "relative"])
+    assert.throws(() => parseMount(`${data}:${target}`), Error, target)
+})
+
+test("a fixed mount is visible and read-only inside the sandbox", { skip }, async () => {
+  const data = scratch(); writeFileSync(join(data, "asset"), "payload\n")
+  const tree = scratch()
+  const [command, args] = sandboxCommand({ worktree: tree, kind: "agent", mounts: [parseMount(`${data}:/opt/gm-data`)] },
+    "sh", ["-c", "cat /opt/gm-data/asset; echo x >> /opt/gm-data/asset && echo WROTE; true"], process.env)
+  const out = await launch(command, args, { cwd: tree, env: process.env, timeoutMs: 60_000 })
+  assert.match(out.stdout, /payload/, out.stderr)
+  assert.doesNotMatch(out.stdout, /WROTE/)
 })
 
 test("verify runs with no network", { skip }, async () => {
