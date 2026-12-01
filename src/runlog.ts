@@ -16,7 +16,7 @@ export interface RoundLog {
   free: boolean
   agents: {
     actor: string; verified: boolean | null; files: number; touchedTests: boolean; timedOut: boolean; errors: string[]
-    skills: string[]; tools: number
+    skills: string[]; tools: number; steps: number
     tokens: { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number }
     costUsd: number
   }[]
@@ -33,6 +33,8 @@ export interface RunLog {
   taskHash: string
   task: string | null
   harnessVersion: string
+  /** Optional benchmark/session label, set by `gm trial`. */
+  label?: string | null
   success: boolean
   stopped: string
   costUsd: number

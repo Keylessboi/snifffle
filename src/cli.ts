@@ -8,13 +8,15 @@ import { update } from "./update.ts"
 import { parseMount, sandboxAvailable } from "./god/sandbox.ts"
 import { solve, type FreeFirst } from "./god/solve.ts"
 import { applyPatch, cleanup, runRound } from "./god/runner.ts"
+import { checkChecker, checkerTable } from "./god/checker.ts"
+import { formatTrial, runTrial } from "./god/trial.ts"
 import { openRunLog } from "./runlog.ts"
 import { install, uninstall, writeTimerUnits } from "./install.ts"
 import { chooseDefault } from "./plugin/policy.ts"
 import { openRotation } from "./rotation/index.ts"
 import { assess } from "./router/index.ts"
 import { loadConfig } from "./shared/config.ts"
-import { modelKey, type Level, type ProviderID } from "./shared/types.ts"
+import { modelKey, type Level, type ModelRef, type ProviderID } from "./shared/types.ts"
 
 const HELP = `gm <command>
   install | uninstall       link the plugin, agents and skills into OpenCode's global config
@@ -28,9 +30,14 @@ const HELP = `gm <command>
   route "<task>"            show the level the router would start at
   solve "<task>" [--repo DIR] [--verify CMD] [--apply] [--allow-shell] [--level 1-4]
                  [--rounds N] [--model provider/id] [--keep] [--task-cap PERCENT] [--no-free-first]
-                 [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--mount SRC:DST]... [--gpu] [--seed PATCH] [--allow-binary] [--no-sandbox] [--store-task]   (alias: run)
+                 [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--mount SRC:DST]... [--gpu] [--seed PATCH] [--allow-binary] [--no-sandbox] [--store-task]
+                 [--checker-good PATCH] [--checker-bad PATCH]...   (alias: run)
   verify --repo DIR --seed PATCH --verify CMD [--verify-ro PATH]... [--input DIR]... [--apply]
                             check a saved patch again without calling any model
+  check-checker --repo DIR --verify CMD --good PATCH [--bad PATCH]...
+                             test the check on known patches before paying for a model round
+  trial --tasks FILE.json --model provider/id [--repeats N] [--label TEXT] [--allow-shell] [--no-sandbox]
+                             one fixed-model round per task and repeat; no escalation, no patches
   runs                      recent runs
   explain <id>              why a run did what it did, and what it cost
   accept <id> --reason R    record your verdict; verification passing is not acceptance
@@ -44,6 +51,9 @@ const { values, positionals } = parseArgs({
     repo: { type: "string" }, verify: { type: "string" }, apply: { type: "boolean" }, "allow-shell": { type: "boolean" },
     level: { type: "string" }, rounds: { type: "string" }, model: { type: "string" }, keep: { type: "boolean" },
     "task-cap": { type: "string" }, "no-free-first": { type: "boolean" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, gpu: { type: "boolean" }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
+    good: { type: "string" }, bad: { type: "string", multiple: true },
+    "checker-good": { type: "string" }, "checker-bad": { type: "string", multiple: true },
+    tasks: { type: "string" }, repeats: { type: "string" }, label: { type: "string" },
     reason: { type: "string" }, limit: { type: "string" }, opencode: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" },
   },
 })
@@ -126,12 +136,52 @@ async function main() {
     process.exitCode = checked!.verified ? 0 : 1
     return
   }
+  if (command === "check-checker") {
+    if (!values.repo || !values.verify || !values.good)
+      throw new Error("check-checker needs --repo DIR --verify CMD --good PATCH")
+    if (!values["no-sandbox"] && !sandboxAvailable()) throw new Error("The sandbox needs bubblewrap and pasta (apt install bubblewrap passt).")
+    const validation = await checkChecker({
+      repo: values.repo, verify: values.verify, patches: { good: values.good, bad: values.bad ?? [] },
+      timeoutMs: 30 * 60_000, sandbox: !values["no-sandbox"], sandboxReadOnly: values["sandbox-ro"] ?? [],
+      verifyReadOnly: values["verify-ro"] ?? [], inputs: values.input ?? [],
+      fixedMounts: (values.mount ?? []).map((m) => parseMount(m)), gpu: values.gpu ?? false,
+      allowBinary: values["allow-binary"] ?? false,
+    })
+    for (const line of checkerTable(validation)) console.log(line)
+    process.exitCode = validation.ok ? 0 : 1
+    return
+  }
   if (command === "route") return void print(assess(rest.join(" ")))
 
   const config = loadConfig()
   const rotation = openRotation({ config })
   const budget = openBudget({ config })
   try {
+    if (command === "trial") {
+      if (!values.tasks || !values.model) throw new Error("trial needs --tasks FILE.json and --model provider/id")
+      const [providerID, ...id] = values.model.split("/")
+      if (!providerID || !id.length) throw new Error("--model must be provider/id")
+      const model: ModelRef = { providerID: providerID as ProviderID, id: id.join("/") }
+      await rotation.refresh()
+      if (!values["no-sandbox"] && !sandboxAvailable())
+        throw new Error("The sandbox needs bubblewrap and pasta (apt install bubblewrap passt). Install them, or pass --no-sandbox to run verify commands with your full user access.")
+      const sandbox = !values["no-sandbox"]
+      const harnessVersion = await promisify(execFile)("git", ["-C", import.meta.dirname, "rev-parse", "--short", "HEAD"]).then((r) => r.stdout.trim(), () => "uncommitted")
+      const runs = openRunLog()
+      try {
+        const result = await runTrial({
+          tasksFile: values.tasks, model, paid: !rotation.isFree(model),
+          repeats: integer("repeats", values.repeats, 1, 1, 100), label: values.label,
+          config, budget, sandbox, harnessVersion, allowShell: values["allow-shell"] ?? false,
+          recordRun: (run) => runs.save(run), log: (line) => console.error(line),
+        })
+        for (const line of formatTrial(result)) console.log(line)
+        process.exitCode = result.rows.some((row) => row.status === "fail") ? 1 : 0
+      } finally {
+        runs.close()
+      }
+      return
+    }
     if (command === "stats") return void print(budget.stats())
     if (command === "budget") return void print({ verdict: await budget.verdict(), usage: await budget.usage() })
     if (command === "models") { await rotation.refresh(); const { ranked, assignments, cooldowns, unreviewed, models } = rotation.status(); return void print({ ranked, assignments, cooldowns, unreviewed, models }) }
@@ -151,6 +201,8 @@ async function main() {
     if (command === "solve" || command === "run") {
       const task = rest.join(" ").trim()
       if (!task) throw new Error("solve needs a task description")
+      if (values["checker-bad"]?.length && !values["checker-good"]) throw new Error("--checker-bad needs --checker-good")
+      if (values["checker-good"] && !values.verify) throw new Error("checker validation needs --verify CMD")
       await rotation.refresh()
       const available = await openCodeModels()
       const connected = new Set([...available].map((m) => m.split("/")[0]!))
@@ -179,6 +231,7 @@ async function main() {
       const harnessVersion = await promisify(execFile)("git", ["-C", import.meta.dirname, "rev-parse", "--short", "HEAD"]).then((r) => r.stdout.trim(), () => "uncommitted")
       const result = await solve({
         sandbox, sandboxReadOnly: values["sandbox-ro"] ?? [], verifyReadOnly: values["verify-ro"] ?? [], ...(values.seed ? { seedPatch: values.seed } : {}),
+        ...(values["checker-good"] ? { checkerGood: values["checker-good"], checkerBad: values["checker-bad"] ?? [] } : {}),
         inputs: values.input ?? [], fixedMounts: (values.mount ?? []).map((m) => parseMount(m)), gpu: values.gpu ?? false, allowBinary: values["allow-binary"] ?? false, recordRun: (run) => runs.save(run),
         storeTaskText: values["store-task"] ?? false, harnessVersion,
         ...(taskCap !== undefined ? { taskCapPercent: taskCap } : {}),

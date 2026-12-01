@@ -21,6 +21,7 @@ DeepSeek V4.1 Flash does the main coding through OpenCode Go. Free models take o
 | Paid DeepSeek, two agents, high effort | one live run on the same toy bug (off-peak): both passed; the ledger matched the run's token counts exactly, $0.0081 estimated. Usage endpoint still showed 0% (whole percents), so the price estimate is not confirmed against billing |
 | Free-first verified rounds and retry before escalation | tests: first round on the best qualified free coder, one same-level retry after a real failure, free rounds outside task caps |
 | Adaptive escalation, 13 on-demand skills, safe OpenCode updates | tests (escalation); `gm update` has not yet had a newer release to upgrade to |
+| Checker preflight and fixed-model trials | tests with a fake launcher: a bad check stops `solve` before any model call; a trial never escalates or applies patches |
 
 ## Not done or not verified
 
@@ -68,12 +69,22 @@ With `--verify` and OpenCode Go connected, the first round uses the best probed 
 
 If an acceptance check crashes, the run stops without escalating. Fix the check, then re-test the saved patch for free with `verify --repo … --seed <patch> --verify …`.
 
+A check that accepts broken work makes every paid round pointless. Test it before spending:
+
+```bash
+node src/cli.ts check-checker --repo ../my-project --verify "npm test" --good good.patch --bad bad.patch
+```
+
+It uses `verifyOnly` (no model calls) and passes only if the good patch verifies, the unmodified repository fails, and every bad patch fails. It takes the same `--verify-ro`, `--input`, `--mount` and `--gpu` options as `verify`. Add `--checker-good PATCH [--checker-bad PATCH]...` to `solve` to run that preflight first; if it fails, no model round starts.
+
+For repeatable single-model measurements, put tasks in a JSON file (`[{ "repo": "…", "prompt": "…", "verify": "…", "seed": "…", "inputs": [...], "verifyRo": [...], "mounts": ["SRC:/path"], "gpu": true }]`) and run `node src/cli.ts trial --tasks tasks.json --model provider/id --repeats 3 --label smoke`. Each task/repeat is one round with that exact model and one agent: no escalation, no free-first, no patch application. Results go to the run log with the label; the printed summary shows pass/fail (a free model's limit is "limited", not a failure), cost, steps and wall time, plus totals.
+
 Every run is recorded locally. Review it with `runs` and `explain <id>`, then give your verdict with `accept <id> --reason …` or `reject`. Passing verification is not the same as acceptance.
 
 To cap spending, set `{"budget": {"monthlyCapPercent": 19}}` in `config/local.json` (not committed).
 Agents start from a fresh worktree, so `--verify` must install anything untracked that it needs.
 
-Other commands: `status`, `budget`, `models`, `rotate`, `route`, `stats`, `doctor`, `update`. Run `node src/cli.ts --help`.
+Other commands: `status`, `budget`, `models`, `rotate`, `route`, `stats`, `check-checker`, `trial`, `doctor`, `update`. Run `node src/cli.ts --help`.
 
 ## Staying current
 

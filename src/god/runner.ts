@@ -51,6 +51,8 @@ export interface AgentRun {
   verifyOutput: string
   skills: string[]
   tools: number
+  /** Completed model steps reported by OpenCode's `step_finish` events. */
+  steps: number
   /** Added or changed files a text review cannot read. Such a patch is not auto-selected. */
   binaryFiles: string[]
   rejected: string | null
@@ -167,15 +169,17 @@ async function standaloneTree(source: string, destination: string, base: string)
   await hostGit(["-C", destination, "remote", "remove", "origin"])
 }
 
-export function parseRunOutput(stdout: string): Pick<AgentRun, "tokens" | "errors" | "skills" | "tools"> {
+export function parseRunOutput(stdout: string): Pick<AgentRun, "tokens" | "errors" | "skills" | "tools" | "steps"> {
   const tokens = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
   const errors: string[] = []
   const skills = new Set<string>()
   let tools = 0
+  let steps = 0
   for (const line of stdout.split("\n")) {
     let event: any
     try { event = JSON.parse(line) } catch { continue }
     if (event?.type === "step_finish") {
+      steps++
       const t = event.part?.tokens ?? {}
       tokens.input += t.input ?? 0
       tokens.output += t.output ?? 0
@@ -187,7 +191,7 @@ export function parseRunOutput(stdout: string): Pick<AgentRun, "tokens" | "error
       if (event.part?.tool === "skill") skills.add(String(event.part.state?.input?.id ?? "?"))
     } else if (event?.type === "error") errors.push(JSON.stringify(event.error ?? event).slice(0, 500))
   }
-  return { tokens, errors, skills: [...skills], tools }
+  return { tokens, errors, skills: [...skills], tools, steps }
 }
 
 /**
@@ -226,7 +230,9 @@ export function workerPrompt(task: string, actor: string, peers: number, feedbac
 export async function runRound(options: RoundOptions): Promise<RoundResult> {
   const { repo, agents: count, launcher = launch } = options
   const root = (await git(repo, "rev-parse", "--show-toplevel")).trim()
-  if ((await git(root, "status", "--porcelain")).trim())
+  // A verify-only round reads only HEAD and the seed patch, so untracked patch files in the project
+  // folder cannot hide work from an agent. Real agent rounds still start from a clean tree.
+  if (!options.verifyOnly && (await git(root, "status", "--porcelain")).trim())
     throw new Error("Repository has uncommitted changes. Agents start from HEAD and would not see them: commit or stash first.")
   const inputs = (options.inputs ?? []).map((path) => ({ source: resolve(path), name: basename(resolve(path)) }))
   if (new Set(inputs.map((i) => i.name)).size !== inputs.length) throw new Error("Input folders need distinct names")

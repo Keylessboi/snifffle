@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { checkerCrashed, launch, type Launcher } from "../src/god/runner.ts"
 import { failureSignature, solve, type SolveOptions } from "../src/god/solve.ts"
-import type { RoundLog } from "../src/runlog.ts"
+import type { RoundLog, RunLog } from "../src/runlog.ts"
 import { loadConfig } from "../src/shared/config.ts"
 import { modelKey, type ModelRef } from "../src/shared/types.ts"
 
@@ -176,4 +176,43 @@ test("a rate limit stops the loop instead of escalating", async () => {
 
 test("failure signatures ignore timings and paths", () => {
   assert.equal(failureSignature("fail in 3.2s at /tmp/a/x:10"), failureSignature("fail in 9s at /tmp/b/y:44"))
+})
+
+function checkerPatch(content: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "gm-solve-patch-"))
+  const file = join(dir, "p.patch")
+  writeFileSync(file, `diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-0\n+${content}\n`)
+  return file
+}
+
+test("a checker that accepts bad patches stops solve before any model round", async () => {
+  const launcher: Launcher = async (command, args, opts) => {
+    if (command !== "sh") throw new Error("no model round should start")
+    return launch(command, args, opts)
+  }
+  const logged: RunLog[] = []
+  const result = await solve(options(launcher, {
+    verify: "test -f a.txt", checkerGood: checkerPatch("1"), checkerBad: [checkerPatch("wrong")],
+    recordRun: (run) => logged.push(run),
+  }))
+  assert.equal(result.rounds.length, 0)
+  assert.match(result.stopped, /checker validation failed/)
+  assert.match(result.stopped, /unmodified/)
+  assert.equal(logged.length, 1)
+  assert.equal(logged[0]!.rounds.length, 0)
+})
+
+test("a validated checker lets solve proceed with its normal round", async () => {
+  const seen: string[][] = []
+  const launcher: Launcher = async (command, args, opts) => {
+    if (command === "sh") return launch(command, args, opts)
+    seen.push(args)
+    writeFileSync(join(opts.cwd, "a.txt"), "1\n")
+    return { code: 0, timedOut: false, stdout: "", stderr: "" }
+  }
+  const result = await solve(options(launcher, {
+    checkerGood: checkerPatch("1"), checkerBad: [checkerPatch("wrong")],
+  }))
+  assert.equal(result.stopped, "verified")
+  assert.equal(seen.length, 1, "the checker itself starts no model round")
 })

@@ -7,6 +7,7 @@ import { agentsFor, clamp, effortFor, escalate, route, type Decision } from "../
 import type { Config } from "../shared/config.ts"
 import { modelKey, type Level, type ModelRef } from "../shared/types.ts"
 import { taskHash, type RoundLog, type RunLog } from "../runlog.ts"
+import { checkChecker, checkerTable, type CheckerPatches } from "./checker.ts"
 import { applyPatch, checkerCrashed, cleanup, runRound, type Launcher, type RoundResult } from "./runner.ts"
 
 /** Free models offered to the first round of a verified solve. */
@@ -50,6 +51,11 @@ export interface SolveOptions {
   gpu?: boolean
   /** Start the first round from an earlier patch, to resume interrupted work. */
   seedPatch?: string
+  /** Prove the acceptance check with these patches before starting any model round. */
+  checkerGood?: string
+  checkerBad?: string[]
+  /** Written to the run log, for grouped benchmark runs. */
+  label?: string | null
   allowBinary?: boolean
   /** Overrides the per-level task cap, in percent of the monthly allowance. */
   taskCapPercent?: number
@@ -76,8 +82,29 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
   const capUsd = (level: Level) => (options.taskCapPercent ?? config.budget.taskCapPercent[level] ?? 0) / 100 * ALLOWANCE_USD
   const save = (success: boolean, stopped: string, cost: number) => options.recordRun?.({
     id, startedAt: started, endedAt: Date.now(), taskHash: taskHash(options.task), task: options.storeTaskText ? options.task : null,
-    harnessVersion: options.harnessVersion ?? "unknown", success, stopped, costUsd: cost, rounds: logged, verdict: null, verdictReason: null,
+    harnessVersion: options.harnessVersion ?? "unknown", label: options.label ?? null,
+    success, stopped, costUsd: cost, rounds: logged, verdict: null, verdictReason: null,
   })
+  if (options.checkerGood) {
+    if (!options.verify) throw new Error("checker validation needs a --verify command")
+    const patches: CheckerPatches = { good: options.checkerGood, bad: options.checkerBad ?? [] }
+    const validation = await checkChecker({
+      repo: options.repo, verify: options.verify, patches, launcher: options.launcher,
+      timeoutMs: config.god.agentTimeoutMinutes * 60_000,
+      sandbox: options.sandbox, sandboxReadOnly: options.sandboxReadOnly, verifyReadOnly: options.verifyReadOnly,
+      inputs: options.inputs, fixedMounts: options.fixedMounts, gpu: options.gpu, allowBinary: options.allowBinary,
+    })
+    for (const line of checkerTable(validation)) log(line)
+    if (!validation.ok) {
+      const reason = `checker validation failed: ${validation.reason}`
+      budget.recordTask({
+        id, level: 0, agents: 0, startedAt: started, endedAt: Date.now(),
+        costUsd: 0, testsPassed: null, accepted: null, models: [],
+      })
+      save(false, reason, 0)
+      return { id, success: false, stopped: reason, rounds: [] }
+    }
+  }
   let decision: Decision = options.startLevel !== undefined
     ? { level: options.startLevel, reasons: ["requested"], backend: "heuristic" }
     : await route(options.task, config)
@@ -170,7 +197,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       winner: result.winner?.actor ?? null, startedAt: roundStarted, endedAt: Date.now(),
       agents: result.agents.map((a) => ({
         actor: a.actor, verified: a.verified, files: a.files.length, touchedTests: a.touchedTests, timedOut: a.timedOut,
-        errors: a.errors.slice(0, 3), skills: a.skills, tools: a.tools, tokens: a.tokens,
+        errors: a.errors.slice(0, 3), skills: a.skills, tools: a.tools, steps: a.steps, tokens: a.tokens,
         costUsd: roundPaid ? budget.costOf(roundModel, a.tokens) ?? 0 : 0,
       })),
     })
