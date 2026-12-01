@@ -83,6 +83,21 @@ test("a free model's rate limit is limited, not a failed task, and costs nothing
   assert.equal(readFileSync(join(dir, "a.txt"), "utf8"), "0\n")
 })
 
+test("a trial arm can fix the effort; by default level 1 requests low", async () => {
+  const efforts: (string | null)[] = []
+  for (const effort of [undefined, "high"]) {
+    const ok: Launcher = async (command, args, opts) => {
+      if (command === "sh") return launch(command, args, opts)
+      writeFileSync(join(opts.cwd, "a.txt"), "1\n")
+      return { code: 0, timedOut: false, stdout: "", stderr: "" }
+    }
+    const logged: RunLog[] = []
+    await runTrial(options(ok, { efforts: ["low", "high", "max"], ...(effort ? { effort } : {}), recordRun: (run) => logged.push(run) }))
+    efforts.push(logged[0]!.rounds[0]!.effort)
+  }
+  assert.deepEqual(efforts, ["low", "high"])
+})
+
 test("a failing trial round runs once and does not escalate", async () => {
   const calls: string[][] = []
   const wrong: Launcher = async (command, args, opts) => {

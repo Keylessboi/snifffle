@@ -37,7 +37,7 @@ const HELP = `gm <command>
                             check a saved patch again without calling any model
   check-checker --repo DIR --verify CMD --good PATCH [--bad PATCH]...
                              test the check on known patches before paying for a model round
-  trial --tasks FILE.json --model provider/id [--repeats N] [--label TEXT] [--allow-shell] [--research on] [--no-sandbox]
+  trial --tasks FILE.json --model provider/id [--repeats N] [--label TEXT] [--allow-shell] [--research on] [--effort low|high|max] [--no-sandbox]
                              one fixed-model round per task and repeat; no escalation, no patches
   runs                      recent runs
   explain <id>              why a run did what it did, and what it cost
@@ -54,7 +54,7 @@ const { values, positionals } = parseArgs({
     "task-cap": { type: "string" }, "no-free-first": { type: "boolean" }, research: { type: "string" }, "no-research": { type: "boolean" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, gpu: { type: "boolean" }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
     good: { type: "string" }, bad: { type: "string", multiple: true },
     "checker-good": { type: "string" }, "checker-bad": { type: "string", multiple: true },
-    tasks: { type: "string" }, repeats: { type: "string" }, label: { type: "string" },
+    tasks: { type: "string" }, effort: { type: "string" }, repeats: { type: "string" }, label: { type: "string" },
     reason: { type: "string" }, limit: { type: "string" }, opencode: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" },
   },
 })
@@ -167,6 +167,8 @@ async function main() {
       if (!values["no-sandbox"] && !sandboxAvailable())
         throw new Error("The sandbox needs bubblewrap and pasta (apt install bubblewrap passt). Install them, or pass --no-sandbox to run verify commands with your full user access.")
       const sandbox = !values["no-sandbox"]
+      const efforts = model.id.startsWith("deepseek-v4.1-flash") ? ["low", "high", "max"] : []
+      if (values.effort && !efforts.includes(values.effort)) throw new Error(`--effort must be one of: ${efforts.join(", ") || "(this model has no effort variants)"}`)
       const harnessVersion = await promisify(execFile)("git", ["-C", import.meta.dirname, "rev-parse", "--short", "HEAD"]).then((r) => r.stdout.trim(), () => "uncommitted")
       const runs = openRunLog()
       try {
@@ -174,8 +176,9 @@ async function main() {
           tasksFile: values.tasks, model, paid: !rotation.isFree(model),
           repeats: integer("repeats", values.repeats, 1, 1, 100), label: values.label,
           config, budget, sandbox, harnessVersion, allowShell: values["allow-shell"] ?? false,
-          efforts: model.id.startsWith("deepseek-v4.1-flash") ? ["low", "high", "max"] : [],
+          efforts,
           research: values.research === "on",
+          ...(values.effort ? { effort: values.effort } : {}),
           recordRun: (run) => runs.save(run), log: (line) => console.error(line),
         })
         for (const line of formatTrial(result)) console.log(line)

@@ -34,6 +34,8 @@ export interface TrialOptions {
   allowShell?: boolean
   /** Effort variants the model accepts; level 1 then requests "low", the same as `gm solve`. */
   efforts?: string[]
+  /** Fixed effort for every run, as an experiment arm; must be one of `efforts`. */
+  effort?: string
   /** Run a research round first, as an experiment arm. */
   research?: boolean
   keep?: boolean
@@ -123,7 +125,7 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
       try {
         const result = await solve({
           repo: task.repo, task: task.prompt, verify: task.verify,
-          model: options.model, paid: options.paid, efforts: options.efforts ?? [],
+          model: options.model, paid: options.paid, efforts: options.efforts ?? [], ...(options.effort ? { effort: options.effort } : {}),
           config: options.config, budget: options.budget, launcher: options.launcher,
           startLevel: 1, maxRounds: 1, research: options.research ?? false, apply: false, keep: options.keep ?? false,
           allowShell: options.allowShell ?? false, sandbox: options.sandbox, label: options.label ?? null,

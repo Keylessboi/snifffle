@@ -75,3 +75,44 @@ DeepSeek V4.1 Flash on OpenCode Go ($100/month allowance); the provider meter ag
 - **Arm**: DeepSeek V4.1 Flash `#low`, one round, no research, no free-first (control for every later experiment).
 - **Tasks**: all 35 dev tasks, 2 repeats, sequential. **Metrics**: pass rate (primary), paid USD, steps and wall time per
   pass, per-task agreement between repeats (sets the noise floor). **Budget**: $0.50 cap.
+- **Result (suite v1, hidden tests)**: 44/70 runs pass (62.9%), each repeat 22/35. Per task: 18 pass both, 8 split,
+  9 fail both. Agreement between repeats 27/35 (77%), so a single 35-task pass has a noise floor of roughly ±4 tasks.
+  Paid $0.383 in total ($0.0055 per run), 693 steps, 84 min of wall time.
+- **Failure audit (lead)**: every failing verify log was read. Most failures did not reflect ability: the hidden tests
+  required details that TASK.md never stated. Examples: exact error-message strings (JS phone-number, forth, bowling,
+  queen-attack, state-of-tic-tac-toe), output formats (`(223)-456-7890`, trailing newlines in grep), and in
+  resistor-color-trio the stub declares `label()` as a method while the tests read `.label` as a property, which
+  cannot be solved without seeing the tests. **Check defect 6** (lead-owned): the suite measured guessing of unstated
+  test details. Aider's polyglot benchmark, the source of these exercises, shows the model the test files.
+- **Check defect 5** (logged late): the engine-CI static check passed on an unmodified repository, so it could not
+  tell a fix from no change. Found by `check-checker`-style reasoning, after the run.
+- **Decision**: EXP-008 v1 is kept as recorded but is **not used as a control**. Suite v2 (below) replaces it before
+  any comparison was made, so no candidate was judged against v1.
+
+## SUITE-v2 Visible tests (lead change to the frozen evaluator, 2026-12-01)
+- **Change**: each task repository now contains its test files, and TASK.md says that grading runs a frozen copy of
+  the same tests (edits to test files are discarded, because the grader copies the hidden copy over them). Splits,
+  tasks, reference patches and the grader are unchanged. v1 is archived next to v2 for reproducibility.
+- **Validation**: every task re-checked (stub fails, reference passes). The same 9 tasks are excluded as in v1; the 101
+  kept tasks are valid. Suite v2 hash `05bc94f8a57d288b`.
+- **Validator defect (lead tooling)**: the first v2 validation reported 18 extra Rust tasks whose stub "passed". The
+  host validator shares one cargo build directory and copies files with their old timestamps, so cargo reused a
+  reference build. Clearing the directory per run fixed it. Real grading was not affected: each verify runs in the
+  sandbox with a private, empty `/tmp`.
+- **Why now**: no generation-1 candidate had been run, so the change cannot favour any arm. EXP-008 is re-run on v2
+  as EXP-008b with the same pre-registered design.
+
+## EXP-008b Baseline on suite v2 (pre-registered 2026-12-01T20:10Z)
+- Same design as EXP-008 (DeepSeek V4.1 Flash `#low`, one round, no research, 35 dev tasks × 2, $0.50 cap), on suite v2.
+  This is the control for generation 1.
+
+## Generation 1 arms (pre-registered 2026-12-01T20:10Z; each run after EXP-008b, one at a time)
+- **EXP-009 Research first**: as EXP-008b plus a read-only research round before the build round (`--research on`).
+  Hypothesis: briefs help on tasks with unfamiliar rules. Prediction: small or no gain on Exercism tasks (likely in
+  training data), at roughly 2× cost. Budget $1.50.
+- **EXP-010 High effort**: as EXP-008b with `--effort high`. Hypothesis: more reasoning per step fixes edge-case
+  failures. Budget $1.50.
+- **Analysis (all arms)**: per-task pass counts (0–2) paired with EXP-008b; exact sign test on tasks that differ,
+  Holm-corrected across arms in the generation; cost and wall time per pass reported next to it. A candidate goes to the
+  guard split (20 tasks) only if it gains at least 3 net tasks without raising cost per pass by more than 3×.
+  Promotion to default needs the owner's verdict (docs/rsi.md, gate 3).

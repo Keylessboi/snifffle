@@ -35,6 +35,8 @@ export interface SolveOptions {
   freeFirst?: FreeFirst
   /** Reasoning efforts the model accepts; others are not requested. */
   efforts: string[]
+  /** Request this effort in every paid round instead of the level's default (experiment arms). */
+  effort?: string
   config: Config
   budget: Pick<ReturnType<typeof openBudget>, "verdict" | "fitsEscalation" | "costOf" | "recordTask"> & Partial<Pick<ReturnType<typeof openBudget>, "record">>
   allowShell: boolean
@@ -227,7 +229,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
     }
 
     const agents = Math.max(1, agentsFor(decision.level, config.god.maxAgents))
-    const wanted = effortFor(decision.level)
+    const wanted = options.effort ?? effortFor(decision.level)
     // Free-first models are not known to support the paid model's effort variants.
     const effort = viaFreeFirst ? undefined : wanted && options.efforts.includes(wanted) ? wanted : undefined
     log(`round ${rounds.length + 1}: level ${decision.level}, ${agents} agent(s), ${modelKey(roundModel)}${effort ? ` #${effort}` : ""}${viaFreeFirst ? " [free-first]" : ""} (${decision.reasons.join("; ")})`)
