@@ -32,6 +32,7 @@ export interface SolveOptions {
   verifyReadOnly?: string[]
   inputs?: string[]
   fixedMounts?: { source: string; target: string }[]
+  gpu?: boolean
   /** Start the first round from an earlier patch, to resume interrupted work. */
   seedPatch?: string
   allowBinary?: boolean
@@ -107,6 +108,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       ...(options.launcher ? { launcher: options.launcher } : {}),
       ...(options.inputs ? { inputs: options.inputs } : {}),
       ...(options.fixedMounts ? { fixedMounts: options.fixedMounts } : {}),
+      ...(options.gpu ? { gpu: true } : {}),
       ...(seed ? { seedPatch: seed } : {}),
       ...(options.allowBinary ? { allowBinary: true } : {}),
       onLedger: (entries) => { for (const e of entries) budget.record?.(e.sessionID, e.model, e.tokens, e.atMs, e.requestId) },

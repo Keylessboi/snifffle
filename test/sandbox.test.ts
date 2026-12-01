@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { copyAccessOnly, createProfile, destroyProfile, readAgentLedger, reapProfiles } from "../src/god/profile.ts"
 import { launch, runRound, type Launcher } from "../src/god/runner.ts"
-import { parseMount, sandboxAvailable, sandboxCommand } from "../src/god/sandbox.ts"
+import { gpuSocket, parseMount, sandboxAvailable, sandboxCommand } from "../src/god/sandbox.ts"
 
 process.env.GODMODE_STATE_DIR = mkdtempSync(join(tmpdir(), "gm-state-"))
 const skip = sandboxAvailable() ? false : "bubblewrap or pasta is not available"
@@ -173,6 +173,23 @@ test("a fixed mount is visible and read-only inside the sandbox", { skip }, asyn
   const out = await launch(command, args, { cwd: tree, env: process.env, timeoutMs: 60_000 })
   assert.match(out.stdout, /payload/, out.stderr)
   assert.doesNotMatch(out.stdout, /WROTE/)
+})
+
+const noGpu = skip || (gpuSocket() ? false : "no GPU device or Wayland socket")
+
+test("--gpu gives an accelerated private display and never the host X display", { skip: noGpu }, async () => {
+  const tree = scratch()
+  const [command, args] = sandboxCommand({ worktree: tree, kind: "verify", gpu: true }, "sh", ["-c",
+    `${project}/scripts/nested-display.sh 640x360 sh -c 'glxinfo -B | grep -E "Accelerated|Device:"; ls /tmp/.X11-unix; DISPLAY=:0 xwd -root -silent >/dev/null 2>&1 && echo REACHED-HOST; true'`], { ...process.env, DISPLAY: ":0" })
+  const out = await launch(command, args, { cwd: tree, env: process.env, timeoutMs: 90_000 })
+  assert.equal(out.code, 0, out.stderr)
+  assert.match(out.stdout, /Accelerated: yes/)
+  assert.doesNotMatch(out.stdout, /REACHED-HOST|^X0$|^X1$|llvmpipe/m)
+})
+
+test("without --gpu there is no graphics device or display", { skip }, async () => {
+  const out = await inside("verify", scratch(), 'ls /dev/dri /run/gm-gpu 2>/dev/null; echo "w=$WAYLAND_DISPLAY d=$DISPLAY"')
+  assert.equal(out.stdout.trim(), "w= d=")
 })
 
 test("verify runs with no network", { skip }, async () => {

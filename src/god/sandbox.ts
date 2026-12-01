@@ -16,6 +16,8 @@ export interface SandboxSpec {
   worktree: string
   /** "agent" gets internet access. "verify" runs agent-written code with no network at all. */
   kind: "agent" | "verify"
+  /** Give the process the graphics device and a Wayland connection. See gpuSocket(). */
+  gpu?: boolean
   /** Mounted first, so the worktree and other mounts can sit inside these paths. */
   underlay?: Mount[]
   /** Extra read-only paths, such as acceptance checks, at their host location. */
@@ -39,6 +41,19 @@ export function parseMount(value: string, home = homedir()): Mount {
     throw new Error(`--mount may not cover ${normal}`)
   if (!existsSync(source)) throw new Error(`Mount source does not exist: ${source}`)
   return { source: realpathSync(source), target: normal }
+}
+
+const GPU_RUNTIME = "/run/gm-gpu"
+
+/**
+ * The host's Wayland socket, or null without one. Wayland keeps clients apart: a client cannot read
+ * other windows or their input. The host X display is never shared, because X11 clients can. A program
+ * that needs X starts a private server inside the sandbox with scripts/nested-display.sh.
+ */
+export function gpuSocket(env: NodeJS.ProcessEnv = process.env): string | null {
+  const name = env.WAYLAND_DISPLAY ?? "wayland-0"
+  const path = name.startsWith("/") ? name : join(env.XDG_RUNTIME_DIR ?? "", name)
+  return existsSync("/dev/dri") && path.startsWith("/") && existsSync(path) ? path : null
 }
 
 const PASTA = ["--config-net", "--no-map-gw", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--quiet", "--"]
@@ -71,6 +86,12 @@ export function sandboxCommand(spec: SandboxSpec, command: string, args: string[
   const ro = (path: string) => { if (existsSync(path)) bwrap.push("--ro-bind", path, path) }
   for (const path of [join(home, ".local", "node"), join(home, ".local", "bin"), join(home, ".local", "lib")]) ro(path)
   for (const mount of spec.underlay ?? []) bwrap.push("--bind", mount.source, mount.target)
+  if (spec.gpu) {
+    const socket = gpuSocket()
+    if (!socket) throw new Error("--gpu needs /dev/dri and a Wayland socket")
+    bwrap.push("--dev-bind", "/dev/dri", "/dev/dri", "--ro-bind", "/sys", "/sys",
+      "--dir", GPU_RUNTIME, "--ro-bind", socket, `${GPU_RUNTIME}/wayland-0`)
+  }
   // Read-only, so an agent cannot edit the harness, its policy or the spending cap.
   ro(projectRoot)
   for (const path of spec.readOnly ?? []) {
@@ -89,6 +110,8 @@ export function sandboxCommand(spec: SandboxSpec, command: string, args: string[
 
   bwrap.push("--chdir", spec.worktree, "--clearenv", "--setenv", "HOME", home)
   for (const [key, value] of Object.entries(env)) if (value !== undefined && SAFE_ENV.test(key)) bwrap.push("--setenv", key, value)
+  // After --clearenv, so these are the only display settings the process sees.
+  if (spec.gpu) bwrap.push("--setenv", "XDG_RUNTIME_DIR", GPU_RUNTIME, "--setenv", "WAYLAND_DISPLAY", "wayland-0")
   const boxed = [...bwrap, "--", command, ...args]
   return spec.kind === "agent" ? ["pasta", [...PASTA, "bwrap", ...boxed]] : ["bwrap", boxed]
 }

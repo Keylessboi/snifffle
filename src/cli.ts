@@ -28,7 +28,7 @@ const HELP = `gm <command>
   route "<task>"            show the level the router would start at
   solve "<task>" [--repo DIR] [--verify CMD] [--apply] [--allow-shell] [--level 1-4]
                  [--rounds N] [--model provider/id] [--keep] [--task-cap PERCENT]
-                 [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--mount SRC:DST]... [--seed PATCH] [--allow-binary] [--no-sandbox] [--store-task]   (alias: run)
+                 [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--mount SRC:DST]... [--gpu] [--seed PATCH] [--allow-binary] [--no-sandbox] [--store-task]   (alias: run)
   verify --repo DIR --seed PATCH --verify CMD [--verify-ro PATH]... [--input DIR]... [--apply]
                             check a saved patch again without calling any model
   runs                      recent runs
@@ -43,7 +43,7 @@ const { values, positionals } = parseArgs({
   options: {
     repo: { type: "string" }, verify: { type: "string" }, apply: { type: "boolean" }, "allow-shell": { type: "boolean" },
     level: { type: "string" }, rounds: { type: "string" }, model: { type: "string" }, keep: { type: "boolean" },
-    "task-cap": { type: "string" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
+    "task-cap": { type: "string" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, gpu: { type: "boolean" }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
     reason: { type: "string" }, limit: { type: "string" }, opencode: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" },
   },
 })
@@ -114,7 +114,7 @@ async function main() {
     const result = await runRound({
       onLedger: (entries) => { for (const e of entries) ledger.record(e.sessionID, e.model, e.tokens, e.atMs, e.requestId) },
       repo, task: "", agents: 1, model: { providerID: "opencode", id: "none" }, verify: values.verify, verifyOnly: true, seedPatch: values.seed,
-      sandbox: !values["no-sandbox"], sandboxReadOnly: values["sandbox-ro"] ?? [], verifyReadOnly: values["verify-ro"] ?? [], inputs: values.input ?? [], fixedMounts: (values.mount ?? []).map((m) => parseMount(m)),
+      sandbox: !values["no-sandbox"], sandboxReadOnly: values["sandbox-ro"] ?? [], verifyReadOnly: values["verify-ro"] ?? [], inputs: values.input ?? [], fixedMounts: (values.mount ?? []).map((m) => parseMount(m)), gpu: values.gpu ?? false,
       allowBinary: values["allow-binary"] ?? false, allowShell: false, timeoutMs: 30 * 60_000,
     })
     ledger.close()
@@ -170,7 +170,7 @@ async function main() {
       const harnessVersion = await promisify(execFile)("git", ["-C", import.meta.dirname, "rev-parse", "--short", "HEAD"]).then((r) => r.stdout.trim(), () => "uncommitted")
       const result = await solve({
         sandbox, sandboxReadOnly: values["sandbox-ro"] ?? [], verifyReadOnly: values["verify-ro"] ?? [], ...(values.seed ? { seedPatch: values.seed } : {}),
-        inputs: values.input ?? [], fixedMounts: (values.mount ?? []).map((m) => parseMount(m)), allowBinary: values["allow-binary"] ?? false, recordRun: (run) => runs.save(run),
+        inputs: values.input ?? [], fixedMounts: (values.mount ?? []).map((m) => parseMount(m)), gpu: values.gpu ?? false, allowBinary: values["allow-binary"] ?? false, recordRun: (run) => runs.save(run),
         storeTaskText: values["store-task"] ?? false, harnessVersion,
         ...(taskCap !== undefined ? { taskCapPercent: taskCap } : {}),
         repo: values.repo ?? process.cwd(), task, verify: values.verify ?? null, model, config, budget,
