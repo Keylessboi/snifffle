@@ -1,0 +1,92 @@
+# DeepSeek God Mode (snifffle)
+
+*Running OpenCode with upgrades.*
+
+A budget-aware coding-agent harness: an [OpenCode](https://opencode.ai) V2 plugin plus a small `gm` command line.
+DeepSeek V4.1 Flash does the main coding through OpenCode Go. Free models take on helper work and are rotated as they change.
+
+**Status: early. No benchmark has been run, so there is no evidence yet that it matches Claude Sonnet or any other model.**
+
+## What works
+
+| Piece | How it was checked (OpenCode 2.4.3, 2026-11-30) |
+| --- | --- |
+| Free-model rotation: live catalogs, capability probes, privacy filter, cooldowns | tests, live probes on both providers, one real rate limit cooled down |
+| Hard budget stop on two independent hooks | `gm doctor`: each hook alone blocks the request |
+| Live Go usage through OpenCode's own sign-in | live: usage endpoint read by the plugin |
+| Long-output capping with the full text saved | live |
+| Duplicate tool-output removal that keeps the prompt cache prefix stable | live: second copy replaced in the outgoing request |
+| Helper agents on rotated free models | live |
+| Two-agent God Mode: separate worktrees, shared board, verify-gated patch | one live run on a three-test toy bug, using the free DeepSeek model |
+| Paid DeepSeek, two agents, high effort | one live run on the same toy bug (off-peak): both passed; the ledger matched the run's token counts exactly, $0.0081 estimated. Usage endpoint still showed 0% (whole percents), so the price estimate is not confirmed against billing |
+| Adaptive escalation, 13 on-demand skills, safe OpenCode updates | tests (escalation); `gm update` has not yet had a newer release to upgrade to |
+
+## Not done or not verified
+
+- Paid DeepSeek has had one live test only (below). DeepSeek V4.1 Flash is hosted outside the US and Europe, so Go requires *Global* under Settings → Privacy → Regions.
+- The router is built-in text rules. No decision model (Distill's Jev or another) is connected.
+- Four-agent runs, benchmarks (DeepSWE, Terminal-Bench, SWE-bench), and any measured quota saving.
+- Local models. `config/profile.server.json` points the router at `http://127.0.0.1:8091/decide` (`POST {task}` → `{level: 0|1|2}`), but **no service providing that exists yet**. Laya or d1 would need a small adapter. Until then it falls back to the built-in rules.
+- Rootless containers, success-estimate routing, learned routing, and the formal-verification and reverse-engineering tool integrations.
+- The level thresholds and the $0.50 per-agent cost estimate are untuned guesses.
+
+## Setup
+
+Requires Node 24+, git and OpenCode V2 (`npm install -g @opencode/cli`).
+
+```bash
+npm test
+```
+```bash
+node src/cli.ts install
+```
+```bash
+node src/cli.ts timer
+```
+
+`install` links the plugin, agents and skills into `~/.config/opencode`. `timer` probes new free models daily.
+Both record this folder's path, so run both again after moving it.
+
+### OpenCode Go
+
+1. In [the OpenCode console](https://opencode.ai/console): keep **Extra Usage off** (it spends real money past the limits, and this software cannot see or change that setting). Decide whether to allow Global regions.
+2. `opencode auth login` (`opencode` and `opencode2` are the same program).
+3. `opencode service restart`
+
+## Use
+
+Plain `opencode` now has the harness. For verified, escalating runs on a clean git repository:
+
+```bash
+node src/cli.ts solve "describe the task" --repo ../my-project --verify "npm test"
+```
+
+`--apply` applies a patch only if it passes `--verify`. `--allow-shell` lets agents run commands without asking. Those commands and the verify command run in a bubblewrap sandbox (`apt install bubblewrap`); it has limits, so read [security](docs/security.md). Give the sandbox extra read-only tools or data with `--sandbox-ro PATH`.
+
+Every run is recorded locally. Review it with `runs` and `explain <id>`, then give your verdict with `accept <id> --reason …` or `reject`. Passing verification is not the same as acceptance.
+
+To cap spending, set `{"budget": {"monthlyCapPercent": 19}}` in `config/local.json` (not committed).
+Agents start from a fresh worktree, so `--verify` must install anything untracked that it needs.
+
+Other commands: `status`, `budget`, `models`, `rotate`, `route`, `stats`, `doctor`, `update`. Run `node src/cli.ts --help`.
+
+## Staying current
+
+OpenCode is neither forked nor patched, so there is nothing to rebase.
+
+- `node src/cli.ts doctor` tests every OpenCode behaviour the harness needs, in a throwaway profile on a free model.
+- `node src/cli.ts update --apply` installs a newer release to a temporary folder, runs the doctor, and upgrades only if all checks pass. It cannot protect you if you upgrade some other way: run the doctor afterwards.
+- Models, prices (including DeepSeek's 2× weekday peak hours, UTC) and free-tier changes come from OpenCode's live catalogs.
+- Privacy facts for new free models are the one manual step: unknown models stay excluded until someone adds a sourced entry to `config/model-overrides.json`. `gm status` lists them under `unreviewed`.
+
+## Rate limits
+
+When a free model is limited it cools down and another offered model takes over. If the whole allowance looks spent, probing stops. The project deliberately does not use proxies or account rotation to get around limits.
+
+## Corrections to the original plan
+
+- Free Go and Zen models are limited-time and have a daily request limit; they are not unlimited.
+- The plan's per-task cost figures and capacity estimate were not confirmed for DeepSeek; the DeLM paper reports no DeepSeek per-task cost.
+- DeLM's public benchmark scores each worker's solution separately. Picking the best patch by your verify command is this project's own rule.
+
+More: [master plan](docs/plan.md) · [phone access](docs/remote.md) · [security](docs/security.md) · [moving to the server](docs/porting.md) · [rotation](docs/rotation.md) · [board](docs/board.md) · [budget](docs/budget.md)

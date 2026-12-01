@@ -1,0 +1,9 @@
+DeepSeek God Mode
+Licensed under the Apache License 2.0.
+
+Nothing from the projects below is vendored or copied into this repository.
+- OpenCode (MIT), https://github.com/anomalyco/opencode: the harness this plugin runs in.
+- DeLM (MIT), https://github.com/yuzhenmao/DeLM, arXiv:2606.10662: src/board is an original
+  implementation of its shared-board idea.
+- Distill (Apache-2.0), https://github.com/samuelfaj/distill: inspiration for cutting wasted context.
+test/fixtures/catalog-*.json are snapshots of OpenCode's public model catalogs.

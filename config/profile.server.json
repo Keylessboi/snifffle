@@ -1,0 +1,4 @@
+{
+  "god": { "maxAgents": 4 },
+  "router": { "backend": "http", "url": "http://127.0.0.1:8091/decide" }
+}

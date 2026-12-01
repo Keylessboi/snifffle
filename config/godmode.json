@@ -1,0 +1,10 @@
+{
+  "primary": { "providerID": "opencode-go", "id": "deepseek-v4.1-flash" },
+  "primaryFallback": { "providerID": "opencode", "id": "deepseek-v4.1-flash-free" },
+  "privacy": "strict",
+  "rotation": { "catalogTtlMinutes": 360, "profileTtlDays": 7, "maxProbeRunsPerDay": 24 },
+  "budget": { "reservePercent": 10, "monthlyCapPercent": null, "taskCapPercent": { "1": 0.2, "2": 0.5, "3": 1, "4": 2 } },
+  "context": { "maxToolOutputChars": 12000, "dedupeMinChars": 800 },
+  "god": { "maxAgents": 2, "agentTimeoutMinutes": 30 },
+  "router": { "backend": "heuristic", "url": null, "timeoutMs": 500 }
+}

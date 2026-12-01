@@ -1,0 +1,15 @@
+{
+  "comment": "Curated privacy facts. Precedence is conservative: trainsOnData=true from any source (any provider) wins; false/zeroRetention values apply only to the listed providers. null means reviewed, but the source does not say. Models with no entry and no catalog data stay unknown and are excluded in strict mode.",
+  "models": [
+    { "id": "deepseek-v4.1-flash-free", "providers": ["opencode"], "trainsOnData": false, "zeroRetention": true, "note": "Zero retention, not used for training.", "source": "https://opencode.ai/docs/zen/", "date": "2026-11-30" },
+    { "id": "hy4-flash-free", "providers": ["opencode"], "trainsOnData": false, "zeroRetention": true, "note": "Zero retention. Not listed among the exceptions to the page's general no-training statement.", "source": "https://opencode.ai/docs/zen/", "date": "2026-11-30" },
+    { "id": "beam-free", "providers": ["opencode"], "trainsOnData": false, "zeroRetention": false, "limitedRegions": true, "note": "Not used for training, 30-day retention, region-restricted.", "source": "https://opencode.ai/docs/zen/", "date": "2026-11-30" },
+    { "id": "big-pickle", "providers": ["opencode"], "trainsOnData": true, "zeroRetention": false, "note": "Data may be used to improve the model.", "source": "https://opencode.ai/docs/zen/", "date": "2026-11-30" },
+    { "id": "tidepool-alpha-free", "providers": ["opencode"], "trainsOnData": true, "zeroRetention": false, "note": "Data may be used to improve the model.", "source": "https://opencode.ai/docs/zen/", "date": "2026-11-30" },
+    { "id": "seaglass-alpha-free", "providers": ["opencode"], "trainsOnData": true, "zeroRetention": false, "note": "Data may be used to improve the model.", "source": "https://opencode.ai/docs/zen/", "date": "2026-11-30" },
+    { "id": "iceman-free", "providers": ["opencode"], "trainsOnData": true, "zeroRetention": false, "note": "Data may be used to improve the model.", "source": "https://opencode.ai/docs/zen/", "date": "2026-11-30" },
+    { "id": "flint-40b-free", "providers": ["opencode"], "trainsOnData": true, "zeroRetention": false, "note": "Data may be used to improve the model; 30-day retention.", "source": "https://opencode.ai/docs/zen/", "date": "2026-11-30" },
+    { "id": "nemotron-3.5-*-free", "providers": ["opencode"], "trainsOnData": true, "zeroRetention": false, "note": "Trial only, no personal or confidential data; use is logged to improve NVIDIA products.", "source": "https://opencode.ai/docs/zen/", "date": "2026-11-30" },
+    { "id": "mimo-v2.6-flash-free", "providers": ["opencode"], "trainsOnData": null, "zeroRetention": null, "note": "No clear model-specific statement.", "source": "https://opencode.ai/docs/zen/", "date": "2026-11-30" }
+  ]
+}

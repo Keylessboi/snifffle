@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+import { execFile } from "node:child_process"
+import { parseArgs, promisify } from "node:util"
+import { openBudget } from "./budget/index.ts"
+import { doctor } from "./doctor.ts"
+import { update } from "./update.ts"
+import { sandboxAvailable } from "./god/sandbox.ts"
+import { solve } from "./god/solve.ts"
+import { openRunLog } from "./runlog.ts"
+import { install, uninstall, writeTimerUnits } from "./install.ts"
+import { chooseDefault } from "./plugin/policy.ts"
+import { openRotation } from "./rotation/index.ts"
+import { assess } from "./router/index.ts"
+import { loadConfig } from "./shared/config.ts"
+import { modelKey, type Level, type ProviderID } from "./shared/types.ts"
+
+const HELP = `gm <command>
+  install | uninstall       link the plugin, agents and skills into OpenCode's global config
+  doctor [--opencode PATH] [--model provider/id]
+                            check everything the harness needs from OpenCode (free model, isolated profile)
+  update [--apply] [--to X.Y.Z]
+                            test a newer OpenCode release; upgrade only if every check passes
+  timer                     schedule daily free-model probing with a systemd user timer
+  status                    budget headroom and free-model assignments
+  rotate [--limit N]        refresh free-model catalogs and probe new or changed models
+  route "<task>"            show the level the router would start at
+  solve "<task>" [--repo DIR] [--verify CMD] [--apply] [--allow-shell] [--level 1-4]
+                 [--rounds N] [--model provider/id] [--keep] [--task-cap PERCENT]
+                 [--sandbox-ro PATH]... [--no-sandbox] [--store-task]   (alias: run)
+  runs                      recent runs
+  explain <id>              why a run did what it did, and what it cost
+  accept <id> --reason R    record your verdict; verification passing is not acceptance
+  reject <id> --reason R
+  budget | models           headroom, or free-model assignments
+  stats                     recorded task outcomes`
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    repo: { type: "string" }, verify: { type: "string" }, apply: { type: "boolean" }, "allow-shell": { type: "boolean" },
+    level: { type: "string" }, rounds: { type: "string" }, model: { type: "string" }, keep: { type: "boolean" },
+    "task-cap": { type: "string" }, "sandbox-ro": { type: "string", multiple: true }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
+    reason: { type: "string" }, limit: { type: "string" }, opencode: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" },
+  },
+})
+const [command, ...rest] = positionals
+
+function integer(name: string, value: string | undefined, fallback: number, min: number, max: number): number {
+  if (value === undefined) return fallback
+  const n = Number(value)
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(`--${name} must be an integer from ${min} to ${max}`)
+  return n
+}
+
+/** Providers OpenCode can actually use right now, as reported by OpenCode itself. */
+async function openCodeModels(): Promise<Set<string>> {
+  const { stdout } = await promisify(execFile)("opencode", ["models"], { env: { ...process.env, GODMODE_DISABLE: "1" }, timeout: 90_000 })
+  return new Set(stdout.split("\n").map((l) => l.trim()).filter((l) => /^[\w-]+\/\S+$/.test(l)))
+}
+
+const print = (value: unknown) => console.log(JSON.stringify(value, null, 2))
+
+async function main() {
+  if (!command || values.help) return void console.log(HELP)
+  if (command === "install") return void console.log(install().join("\n"))
+  if (command === "uninstall") return void console.log(uninstall().join("\n") || "nothing to remove")
+  if (command === "timer") {
+    const written = writeTimerUnits()
+    const run = promisify(execFile)
+    await run("systemctl", ["--user", "daemon-reload"])
+    await run("systemctl", ["--user", "enable", "--now", "godmode-rotate.timer"])
+    return void console.log(`${written.join("\n")}\ntimer enabled. Disable with: systemctl --user disable --now godmode-rotate.timer`)
+  }
+  if (command === "doctor") {
+    const result = await doctor(values.opencode, values.model)
+    console.log(result.version)
+    for (const c of result.checks) console.log(`${c.ok ? "ok  " : "FAIL"} ${c.name}${c.detail ? `  (${c.detail})` : ""}`)
+    process.exitCode = result.ok ? 0 : 1
+    return
+  }
+  if (command === "update") {
+    const result = await update({ apply: values.apply ?? false, log: (line) => console.error(line), ...(values.to ? { version: values.to } : {}) })
+    print(result)
+    process.exitCode = result.failed.length ? 1 : 0
+    return
+  }
+  if (command === "runs" || command === "explain" || command === "accept" || command === "reject") {
+    const runs = openRunLog()
+    try {
+      if (command === "runs") return void print(runs.list().map((r) => ({
+        id: r.id.slice(0, 8), when: new Date(r.startedAt).toISOString(), success: r.success, stopped: r.stopped,
+        rounds: r.rounds.length, costUsd: Number(r.costUsd.toFixed(5)), verdict: r.verdict,
+      })))
+      const id = rest[0] ?? ""
+      if (command === "explain") return void print(runs.get(id) ?? `No single run matches "${id}"`)
+      if (!values.reason) throw new Error(`${command} needs --reason, so the record says why`)
+      const updated = runs.setVerdict(id, command === "accept" ? "accepted" : "rejected", values.reason)
+      return void print({ id: updated.id, verdict: updated.verdict, reason: updated.verdictReason })
+    } finally {
+      runs.close()
+    }
+  }
+  if (command === "route") return void print(assess(rest.join(" ")))
+
+  const config = loadConfig()
+  const rotation = openRotation({ config })
+  const budget = openBudget({ config })
+  try {
+    if (command === "stats") return void print(budget.stats())
+    if (command === "budget") return void print({ verdict: await budget.verdict(), usage: await budget.usage() })
+    if (command === "models") { await rotation.refresh(); const { ranked, assignments, cooldowns, unreviewed, models } = rotation.status(); return void print({ ranked, assignments, cooldowns, unreviewed, models }) }
+    if (command === "status") {
+      await rotation.refresh()
+      const { assignments, ranked, cooldowns, unreviewed, probeRuns, catalog } = rotation.status()
+      return void print({ budget: await budget.verdict(), catalog, ranked, assignments, cooldowns, unreviewed, probeRuns })
+    }
+    if (command === "rotate") {
+      const diff = await rotation.refresh(true)
+      const available = await openCodeModels()
+      const providers = (["opencode", "opencode-go"] as ProviderID[]).filter((p) => [...available].some((m) => m.startsWith(`${p}/`)))
+      const probed = await rotation.probePending({ providers, limit: integer("limit", values.limit, 3, 0, 50) })
+      const { ranked, unreviewed, lastProbeNotes, probeRuns } = rotation.status()
+      return void print({ diff, probed, ranked, unreviewed, notes: lastProbeNotes, probeRuns })
+    }
+    if (command === "solve" || command === "run") {
+      const task = rest.join(" ").trim()
+      if (!task) throw new Error("solve needs a task description")
+      await rotation.refresh()
+      const available = await openCodeModels()
+      const connected = new Set([...available].map((m) => m.split("/")[0]!))
+      const [providerID, ...id] = (values.model ?? "").split("/")
+      const model = values.model
+        ? { providerID: providerID as ProviderID, id: id.join("/") }
+        : chooseDefault(config.primary, config.primaryFallback, connected, rotation)
+      if (!model || !available.has(modelKey(model))) throw new Error(`Model ${model ? modelKey(model) : "(none)"} is not available in OpenCode`)
+      const free = rotation.isFree(model)
+      // Anything that executes model-written code is sandboxed unless the user says otherwise.
+      const sandbox = !values["no-sandbox"] && Boolean(values["allow-shell"] || values.verify)
+      if (sandbox && !sandboxAvailable())
+        throw new Error("bubblewrap is unavailable. Install it, or pass --no-sandbox to run model-written commands with your full user access.")
+      const taskCap = values["task-cap"] === undefined ? undefined : Number(values["task-cap"])
+      if (taskCap !== undefined && !(taskCap > 0 && taskCap <= 100)) throw new Error("--task-cap is a percent of the monthly allowance, above 0")
+      const runs = openRunLog()
+      const harnessVersion = await promisify(execFile)("git", ["-C", import.meta.dirname, "rev-parse", "--short", "HEAD"]).then((r) => r.stdout.trim(), () => "uncommitted")
+      const result = await solve({
+        sandbox, sandboxReadOnly: values["sandbox-ro"] ?? [], recordRun: (run) => runs.save(run),
+        storeTaskText: values["store-task"] ?? false, harnessVersion,
+        ...(taskCap !== undefined ? { taskCapPercent: taskCap } : {}),
+        repo: values.repo ?? process.cwd(), task, verify: values.verify ?? null, model, config, budget,
+        paid: !free,
+        // The efforts DeepSeek V4.1 Flash lists in both live catalogs; other models get no variant.
+        efforts: model.id.startsWith("deepseek-v4.1-flash") ? ["low", "high", "max"] : [],
+        allowShell: values["allow-shell"] ?? false, apply: values.apply ?? false, keep: values.keep ?? false,
+        ...(values.level ? { startLevel: integer("level", values.level, 1, 1, 4) as Level } : {}),
+        maxRounds: integer("rounds", values.rounds, 3, 1, 4),
+        log: (line) => console.error(line),
+      })
+      runs.close()
+      print({
+        id: result.id.slice(0, 8),
+        success: result.success, stopped: result.stopped,
+        runs: result.rounds.map((r) => ({ level: r.decision.level, dir: r.result.runDir, winner: r.result.winner?.actor ?? null })),
+      })
+      process.exitCode = result.success || !values.verify ? 0 : 1
+      return
+    }
+    throw new Error(`Unknown command "${command}"\n${HELP}`)
+  } finally {
+    rotation.close()
+    budget.close()
+  }
+}
+
+main().catch((error) => { console.error(error instanceof Error ? error.message : error); process.exitCode = 1 })
