@@ -1,10 +1,11 @@
 // A throwaway OpenCode profile for one agent. The agent never sees the owner's OpenCode data, server
 // password, session history or refresh token: only a copy of the sign-in's access token.
-import { execFile } from "node:child_process"
-import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync } from "node:fs"
+import { execFile, execFileSync } from "node:child_process"
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { install } from "../install.ts"
 import { stateDir } from "../shared/paths.ts"
@@ -28,13 +29,17 @@ export function copyAccessOnly(sourceDb: string, targetDb: string): number {
     const rows = source.prepare("SELECT * FROM credential WHERE integration_id IN ('opencode','opencode-go')").all() as Record<string, any>[]
     for (const row of rows) {
       const value = JSON.parse(String(row.value)) as Record<string, unknown>
-      if ("refresh" in value) value.refresh = ""
-      row.value = JSON.stringify(value)
+      // A pasted API key never expires, so it only enters a sandbox when the owner says so.
+      if (value.type !== "oauth" && process.env.GODMODE_ALLOW_KEY_IN_SANDBOX !== "1") continue
+      if (value.type === "oauth") {
+        // Allowlist, so a new secret field in a future OpenCode is not copied by default.
+        row.value = JSON.stringify({ type: "oauth", methodID: value.methodID, access: value.access, refresh: "", expires: value.expires, metadata: value.metadata })
+      }
       const columns = Object.keys(row)
       target.prepare(`INSERT OR REPLACE INTO credential (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`)
         .run(...columns.map((c) => row[c]))
     }
-    return rows.length
+    return Number((target.prepare("SELECT COUNT(*) AS n FROM credential").get() as { n: number }).n)
   } finally {
     source.close()
     target.close()
@@ -47,8 +52,18 @@ function snapshotDb(from: string, to: string): void {
   try { db.prepare("VACUUM INTO ?").run(to) } finally { db.close() }
 }
 
-export async function createProfile(root: string, opencodeBin = "opencode"): Promise<AgentProfile> {
-  const dirs = Object.fromEntries(["config", "data", "state", "cache", "gm"].map((name) => [name, join(root, name)])) as Record<string, string>
+/** `state` sits outside `root`, so the agent, which can write `root`, cannot swap it for a link. */
+export async function createProfile(root: string, state: string, opencodeBin = "opencode"): Promise<AgentProfile> {
+  try {
+    return await build(root, state, opencodeBin)
+  } catch (error) {
+    destroyProfile({ root, state })
+    throw error
+  }
+}
+
+async function build(root: string, state: string, opencodeBin: string): Promise<AgentProfile> {
+  const dirs: Record<string, string> = { ...Object.fromEntries(["config", "data", "state", "cache"].map((name) => [name, join(root, name)])), gm: state }
   for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true, mode: 0o700 })
   chmodSync(root, 0o700)
   install(join(dirs.config!, "opencode"))
@@ -60,7 +75,7 @@ export async function createProfile(root: string, opencodeBin = "opencode"): Pro
   await promisify(execFile)(opencodeBin, ["models", "--standalone"], { env: { ...process.env, ...env, GODMODE_DISABLE: "1" }, timeout: 120_000 })
   copyAccessOnly(hostData(), join(dirs.data!, "opencode", "opencode.db"))
   for (const name of ["budget.sqlite", "rotation.db"]) snapshotDb(join(stateDir(), name), join(dirs.gm!, name))
-  return { root, env, state: dirs.gm! }
+  return { root, env, state }
 }
 
 export interface LedgerEntry {
@@ -68,31 +83,52 @@ export interface LedgerEntry {
   tokens: { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number }
 }
 
+const READER = join(dirname(fileURLToPath(import.meta.url)), "read-ledger.ts")
+const LEDGER_LIMIT_BYTES = 64 * 1024 * 1024
+
 /** The ledger an agent wrote is untrusted: only token counts are taken, and the host re-prices them. */
-export function readAgentLedger(profile: Pick<AgentProfile, "state">, since: number): LedgerEntry[] {
+export function readAgentLedger(profile: Pick<AgentProfile, "state">, since: number, timeoutMs = 10_000): LedgerEntry[] {
   const path = join(profile.state, "budget.sqlite")
+  const directory = lstatSync(profile.state, { throwIfNoEntry: false })
+  if (!directory?.isDirectory()) return []
   for (const file of [path, `${path}-wal`, `${path}-shm`]) {
     const stat = lstatSync(file, { throwIfNoEntry: false })
-    if (stat && !stat.isFile()) return []
+    if (stat && (!stat.isFile() || stat.size > LEDGER_LIMIT_BYTES)) return []
   }
   if (!existsSync(path)) return []
   try {
-    const db = new DatabaseSync(path, { readOnly: true })
-    try {
-      const rows = db.prepare("SELECT * FROM ledger WHERE at >= ? AND request_id IS NOT NULL LIMIT 20000").all(since) as Record<string, any>[]
-      const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
-      return rows.map((r) => {
-        // The ledger stores the full "provider/model" key in its model column.
-        const id = String(r.model).replace(`${r.provider}/`, "")
-        return {
-          sessionID: String(r.session_id), model: { providerID: String(r.provider) as ProviderID, id }, atMs: count(r.at), requestId: String(r.request_id),
-          tokens: { input: count(r.input), output: count(r.output), reasoning: count(r.reasoning), cacheRead: count(r.cache_read), cacheWrite: count(r.cache_write) },
-        }
-      })
-    } finally { db.close() }
+    const out = execFileSync(process.execPath, [READER, path, String(since)], { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" })
+    const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
+    return (JSON.parse(out) as Record<string, unknown>[]).map((r) => {
+      // The ledger stores the full "provider/model" key in its model column.
+      const id = String(r.model).replace(`${r.provider}/`, "")
+      return {
+        sessionID: String(r.session_id), model: { providerID: String(r.provider) as ProviderID, id }, atMs: count(r.at), requestId: String(r.request_id),
+        tokens: { input: count(r.input), output: count(r.output), reasoning: count(r.reasoning), cacheRead: count(r.cache_read), cacheWrite: count(r.cache_write) },
+      }
+    })
   } catch {
     return []
   }
 }
 
-export const destroyProfile = (profile: Pick<AgentProfile, "root">) => rmSync(profile.root, { recursive: true, force: true })
+export function destroyProfile(profile: Pick<AgentProfile, "root" | "state">): void {
+  for (const path of [profile.root, profile.state]) rmSync(path, { recursive: true, force: true })
+}
+
+/**
+ * Deletes profiles left by a run that crashed, was killed or lost power; each holds a token copy.
+ * A folder is only removed when no live harness process owns it.
+ */
+export function reapProfiles(runsDir: string): number {
+  let removed = 0
+  for (const run of existsSync(runsDir) ? readdirSync(runsDir) : []) {
+    const dir = join(runsDir, run)
+    let owner = 0
+    try { owner = Number(readFileSync(join(dir, "owner.pid"), "utf8")) } catch { /* no owner recorded */ }
+    if (owner > 0) try { process.kill(owner, 0); continue } catch { /* the owner is gone */ }
+    for (const name of readdirSync(dir, { withFileTypes: true }))
+      if (name.isDirectory() && /^(profile|state)-agent-\d+$/.test(name.name)) { rmSync(join(dir, name.name), { recursive: true, force: true }); removed++ }
+  }
+  return removed
+}

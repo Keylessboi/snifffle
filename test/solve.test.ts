@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -48,6 +48,20 @@ test("it stops as soon as verification passes", async () => {
   const result = await solve(options(writer((n) => (n === 2 ? "1\n" : "x\n"))))
   assert.equal(result.stopped, "verified")
   assert.equal(result.rounds.length, 2)
+})
+
+test("a later round continues from the failed attempt instead of starting over", async () => {
+  const seen: string[] = []
+  const agent: Launcher = async (command, args, opts) => {
+    if (command === "sh") return launch(command, args, opts)
+    const before = readFileSync(join(opts.cwd, "a.txt"), "utf8")
+    seen.push(before)
+    writeFileSync(join(opts.cwd, "a.txt"), before === "0\n" ? "half\n" : "1\n")
+    return { code: 0, timedOut: false, stdout: "", stderr: "" }
+  }
+  const result = await solve(options(agent))
+  assert.deepEqual(seen, ["0\n", "half\n"])
+  assert.equal(result.stopped, "verified")
 })
 
 test("an exhausted budget starts no agents", async () => {

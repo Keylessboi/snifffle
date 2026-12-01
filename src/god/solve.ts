@@ -1,5 +1,6 @@
 // The adaptive loop: route, check budget, run a round, verify, and escalate only on evidence.
 import { randomUUID } from "node:crypto"
+import { join } from "node:path"
 import type { openBudget } from "../budget/index.ts"
 import { isRateLimit } from "../plugin/policy.ts"
 import { agentsFor, clamp, effortFor, escalate, route, type Decision } from "../router/index.ts"
@@ -30,6 +31,8 @@ export interface SolveOptions {
   sandboxReadOnly?: string[]
   verifyReadOnly?: string[]
   inputs?: string[]
+  /** Start the first round from an earlier patch, to resume interrupted work. */
+  seedPatch?: string
   allowBinary?: boolean
   /** Overrides the per-level task cap, in percent of the monthly allowance. */
   taskCapPercent?: number
@@ -65,6 +68,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
   if (decision.level === 0) decision = { ...decision, level: 1 }
 
   let feedback: string | undefined
+  let seed = options.seedPatch
   let signature: string | undefined
   let cost = 0
   let stopped = "round limit reached"
@@ -101,6 +105,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       ...(effort ? { effort } : {}), ...(feedback ? { feedback } : {}),
       ...(options.launcher ? { launcher: options.launcher } : {}),
       ...(options.inputs ? { inputs: options.inputs } : {}),
+      ...(seed ? { seedPatch: seed } : {}),
       ...(options.allowBinary ? { allowBinary: true } : {}),
       onLedger: (entries) => { for (const e of entries) budget.record?.(e.sessionID, e.model, e.tokens, e.atMs, e.requestId) },
       ...(options.sandbox ? { sandbox: true, sandboxReadOnly: options.sandboxReadOnly ?? [], verifyReadOnly: options.verifyReadOnly ?? [] } : {}),
@@ -135,7 +140,9 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       stopped = result.agents.some((a) => isRateLimit({ message: a.errors.join(" ") })) ? "model rate limit" : "all agents errored"
       break
     }
-    const failed = result.agents.find((a) => a.patch) ?? result.agents[0]!
+    const failed = result.agents.find((a) => a.patch && !a.rejected) ?? result.agents[0]!
+    // Keep paid-for work: the next round continues from this attempt. A rejected patch is never reused.
+    if (failed.patch && !failed.rejected) seed = join(result.runDir, `${failed.actor}.patch`)
     const next = failureSignature(failed.verifyOutput)
     const stepped = escalate(decision.level, { failedRounds: rounds.length, repeatedFailure: next === signature })
     signature = next

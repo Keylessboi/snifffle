@@ -41,6 +41,9 @@ const SAFE_ENV = /^(PATH|LANG|LC_\w+|TERM|GODMODE_(BOARD|ACTOR|PROFILE|TASK_CAP_
 export function sandboxCommand(spec: SandboxSpec, command: string, args: string[], env: NodeJS.ProcessEnv, home = homedir()): [string, string[]] {
   const bwrap: string[] = [
     "--die-with-parent", "--unshare-user", "--unshare-pid", "--unshare-ipc", "--new-session",
+    // Under pasta, bwrap starts as namespace root. With capabilities kept, the process could simply
+    // remount any read-only bind as writable, so drop them all and forbid regaining them in a nested namespace.
+    "--uid", "1000", "--gid", "1000", "--cap-drop", "ALL", "--disable-userns",
     "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc",
     "--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
     "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", "/var", "--tmpfs", "/home", "--dir", home,

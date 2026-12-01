@@ -1,13 +1,13 @@
 // Replays the escapes found in review, so they stay closed.
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import { copyAccessOnly, readAgentLedger } from "../src/god/profile.ts"
+import { copyAccessOnly, readAgentLedger, reapProfiles } from "../src/god/profile.ts"
 import { launch, runRound, type Launcher } from "../src/god/runner.ts"
 import { sandboxAvailable, sandboxCommand } from "../src/god/sandbox.ts"
 
@@ -101,6 +101,49 @@ test("an agent cannot read the home folder or server password, use sudo, edit th
   }
 })
 
+test("an agent holds no capabilities and cannot make a read-only mount writable", { skip }, async () => {
+  const frozen = scratch(); writeFileSync(join(frozen, "policy"), "original\n")
+  const tree = scratch()
+  const [command, args] = sandboxCommand({ worktree: tree, kind: "agent", readOnly: [frozen] }, "sh", ["-c",
+    `grep CapEff /proc/self/status; mount -o remount,rw,bind ${frozen}; unshare -Urm sh -c 'mount -o remount,rw,bind ${frozen} && echo tampered >> ${frozen}/policy'; echo tampered >> ${frozen}/policy; mount -o remount,rw,bind ${project}; echo x >> ${project}/NOTICE && echo WROTE-HARNESS; true`], process.env)
+  const out = await launch(command, args, { cwd: tree, env: process.env, timeoutMs: 60_000 })
+  assert.match(out.stdout, /CapEff:\s+0000000000000000/)
+  assert.doesNotMatch(out.stdout, /WROTE-HARNESS/)
+  assert.equal(readFileSync(join(frozen, "policy"), "utf8"), "original\n")
+})
+
+test("a ledger crafted to hang the harness is ignored", () => {
+  const state = mkdtempSync(join(tmpdir(), "gm-hang-"))
+  const db = new DatabaseSync(join(state, "budget.sqlite"))
+  db.exec("CREATE VIEW ledger AS WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM r) SELECT x AS at, x AS request_id FROM r WHERE x < 0")
+  db.close()
+  const started = Date.now()
+  assert.deepEqual(readAgentLedger({ state }, 0, 3000), [])
+  assert.ok(Date.now() - started < 8000)
+})
+
+test("a .gitattributes file cannot disguise a binary, and an unreadable folder only rejects that agent", async () => {
+  const disguised = await round({ verify: "true" }, (dir) => {
+    writeFileSync(join(dir, ".gitattributes"), "* diff\n"); writeFileSync(join(dir, "blob.bin"), Buffer.from([68, 0, 1, 2]))
+  })
+  assert.match(disguised.agents[0]!.rejected ?? "", /binary/)
+  const locked = await round({}, (dir) => mkdirSync(join(dir, "locked"), { mode: 0 }))
+  assert.match(locked.agents[0]!.rejected ?? "", /could not be collected/)
+  chmodSync(join(locked.agents[0]!.worktree, "locked"), 0o700)
+})
+
+test("profiles left by a dead run are deleted, a live run's are kept", () => {
+  const runs = mkdtempSync(join(tmpdir(), "gm-reap-"))
+  for (const [name, pid] of [["dead", 999_999_999], ["live", process.pid]] as const) {
+    mkdirSync(join(runs, name, "profile-agent-1"), { recursive: true }); mkdirSync(join(runs, name, "agent-1"))
+    writeFileSync(join(runs, name, "owner.pid"), String(pid))
+  }
+  assert.equal(reapProfiles(runs), 1)
+  assert.equal(existsSync(join(runs, "dead", "profile-agent-1")), false)
+  assert.equal(existsSync(join(runs, "dead", "agent-1")), true)
+  assert.equal(existsSync(join(runs, "live", "profile-agent-1")), true)
+})
+
 test("a worktree inside the replaced state folder stays visible", { skip }, async () => {
   const state = scratch(), privateState = scratch(), tree = join(state, "runs", "agent-1")
   mkdirSync(tree, { recursive: true }); writeFileSync(join(state, "owner-ledger"), "HOST")
@@ -123,12 +166,13 @@ test("the agent's credential copy has no refresh token", () => {
   const schema = "CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, value TEXT)"
   const from = new DatabaseSync(join(dir, "a.db")); from.exec(schema)
   from.prepare("INSERT INTO credential VALUES (?,?,?)").run("1", "opencode", JSON.stringify({ type: "oauth", access: "A", refresh: "RENEW-SECRET" }))
+  from.prepare("INSERT INTO credential VALUES (?,?,?)").run("3", "opencode-go", JSON.stringify({ type: "key", key: "PERMANENT-KEY" }))
   from.prepare("INSERT INTO credential VALUES (?,?,?)").run("2", "github", JSON.stringify({ type: "key", key: "UNRELATED" }))
   from.close()
   const to = new DatabaseSync(join(dir, "b.db")); to.exec(schema); to.close()
   assert.equal(copyAccessOnly(join(dir, "a.db"), join(dir, "b.db")), 1)
   const copied = new DatabaseSync(join(dir, "b.db"), { readOnly: true })
-  assert.doesNotMatch(JSON.stringify(copied.prepare("SELECT * FROM credential").all()), /RENEW-SECRET|UNRELATED/)
+  assert.doesNotMatch(JSON.stringify(copied.prepare("SELECT * FROM credential").all()), /RENEW-SECRET|UNRELATED|PERMANENT-KEY/)
   copied.close()
 })
 

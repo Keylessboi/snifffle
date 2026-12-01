@@ -26,7 +26,7 @@ const HELP = `gm <command>
   route "<task>"            show the level the router would start at
   solve "<task>" [--repo DIR] [--verify CMD] [--apply] [--allow-shell] [--level 1-4]
                  [--rounds N] [--model provider/id] [--keep] [--task-cap PERCENT]
-                 [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--allow-binary] [--no-sandbox] [--store-task]   (alias: run)
+                 [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--seed PATCH] [--allow-binary] [--no-sandbox] [--store-task]   (alias: run)
   runs                      recent runs
   explain <id>              why a run did what it did, and what it cost
   accept <id> --reason R    record your verdict; verification passing is not acceptance
@@ -39,7 +39,7 @@ const { values, positionals } = parseArgs({
   options: {
     repo: { type: "string" }, verify: { type: "string" }, apply: { type: "boolean" }, "allow-shell": { type: "boolean" },
     level: { type: "string" }, rounds: { type: "string" }, model: { type: "string" }, keep: { type: "boolean" },
-    "task-cap": { type: "string" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, "allow-binary": { type: "boolean" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
+    "task-cap": { type: "string" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
     reason: { type: "string" }, limit: { type: "string" }, opencode: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" },
   },
 })
@@ -143,7 +143,8 @@ async function main() {
       const runs = openRunLog()
       const harnessVersion = await promisify(execFile)("git", ["-C", import.meta.dirname, "rev-parse", "--short", "HEAD"]).then((r) => r.stdout.trim(), () => "uncommitted")
       const result = await solve({
-        sandbox, sandboxReadOnly: values["sandbox-ro"] ?? [], verifyReadOnly: values["verify-ro"] ?? [], inputs: values.input ?? [], allowBinary: values["allow-binary"] ?? false, recordRun: (run) => runs.save(run),
+        sandbox, sandboxReadOnly: values["sandbox-ro"] ?? [], verifyReadOnly: values["verify-ro"] ?? [], ...(values.seed ? { seedPatch: values.seed } : {}),
+        inputs: values.input ?? [], allowBinary: values["allow-binary"] ?? false, recordRun: (run) => runs.save(run),
         storeTaskText: values["store-task"] ?? false, harnessVersion,
         ...(taskCap !== undefined ? { taskCapPercent: taskCap } : {}),
         repo: values.repo ?? process.cwd(), task, verify: values.verify ?? null, model, config, budget,
