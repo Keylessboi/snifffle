@@ -43,7 +43,7 @@ const { values, positionals } = parseArgs({
   options: {
     repo: { type: "string" }, verify: { type: "string" }, apply: { type: "boolean" }, "allow-shell": { type: "boolean" },
     level: { type: "string" }, rounds: { type: "string" }, model: { type: "string" }, keep: { type: "boolean" },
-    "task-cap": { type: "string" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
+    "task-cap": { type: "string" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
     reason: { type: "string" }, limit: { type: "string" }, opencode: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" },
   },
 })
@@ -109,11 +109,15 @@ async function main() {
     if (!values.seed || !values.verify) throw new Error("verify needs --seed PATCH and --verify CMD")
     if (!values["no-sandbox"] && !sandboxAvailable()) throw new Error("The sandbox needs bubblewrap and pasta (apt install bubblewrap passt).")
     const repo = values.repo ?? process.cwd()
+    // Starting a round also reaps killed runs, whose unmerged spending must reach the ledger.
+    const ledger = openBudget({ config: loadConfig() })
     const result = await runRound({
+      onLedger: (entries) => { for (const e of entries) ledger.record(e.sessionID, e.model, e.tokens, e.atMs, e.requestId) },
       repo, task: "", agents: 1, model: { providerID: "opencode", id: "none" }, verify: values.verify, verifyOnly: true, seedPatch: values.seed,
       sandbox: !values["no-sandbox"], sandboxReadOnly: values["sandbox-ro"] ?? [], verifyReadOnly: values["verify-ro"] ?? [], inputs: values.input ?? [],
       allowBinary: values["allow-binary"] ?? false, allowShell: false, timeoutMs: 30 * 60_000,
     })
+    ledger.close()
     const [checked] = result.agents
     if (result.winner && values.apply) await applyPatch(repo, result.runDir, result.winner)
     if (!values.keep) await cleanup(repo, result)

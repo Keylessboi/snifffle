@@ -20,10 +20,25 @@ export interface SandboxSpec {
   underlay?: Mount[]
   /** Extra read-only paths, such as acceptance checks, at their host location. */
   readOnly?: string[]
+  /** Read-only mounts at fixed paths. */
+  mounts?: Mount[]
   /** Read-only data shown inside the worktree, where the agent's file tools may read it. */
   inputs?: Mount[]
   /** Extra writable paths. Never pass anything the host will later execute or trust. */
   writable?: (string | Mount)[]
+}
+
+/** Parses "SOURCE:TARGET" for a read-only mount at a fixed path, such as where a program expects its data. */
+export function parseMount(value: string, home = homedir()): Mount {
+  const [source, target, ...rest] = value.split(":")
+  if (!source || !target || rest.length || !target.startsWith("/")) throw new Error(`--mount needs SOURCE:/absolute/TARGET, got "${value}"`)
+  const normal = resolve(target)
+  // Never over the harness, the home folder or the system roots the isolation depends on.
+  if (normal === "/" || ["/usr", "/etc", "/proc", "/dev", "/tmp", "/run", "/var", "/home", "/bin", "/lib", "/sbin", "/lib64"].includes(normal)
+    || [home, projectRoot, "/proc", "/dev", "/run", "/etc"].some((p) => normal === p || normal.startsWith(`${p}/`)))
+    throw new Error(`--mount may not cover ${normal}`)
+  if (!existsSync(source)) throw new Error(`Mount source does not exist: ${source}`)
+  return { source: realpathSync(source), target: normal }
 }
 
 const PASTA = ["--config-net", "--no-map-gw", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--quiet", "--"]
@@ -62,6 +77,8 @@ export function sandboxCommand(spec: SandboxSpec, command: string, args: string[
     if (!existsSync(path)) throw new Error(`Sandbox path does not exist: ${path}`)
     ro(path)
   }
+  // Under /usr the target folder must already exist on the host, since /usr is mounted read-only.
+  for (const mount of spec.mounts ?? []) bwrap.push("--ro-bind", mount.source, mount.target)
   bwrap.push("--bind", spec.worktree, spec.worktree)
   // After the writable tree, so these stay read-only inside it.
   for (const input of spec.inputs ?? []) bwrap.push("--ro-bind", input.source, input.target)

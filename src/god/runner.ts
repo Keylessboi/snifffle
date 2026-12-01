@@ -78,6 +78,8 @@ export interface RoundOptions {
   sandboxReadOnly?: string[]
   /** Data folders shown read-only inside each tree as .gm-input/<name>, never part of a patch. */
   inputs?: string[]
+  /** Read-only mounts at fixed paths, for agents and checks. */
+  fixedMounts?: Mount[]
   /** Allow a winning patch to contain binary files. */
   allowBinary?: boolean
   /** Skip the agents and only check the seed patch. Calls no model. */
@@ -272,7 +274,7 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
         profile = await createProfile(join(runDir, `profile-${actor}`), join(runDir, `state-${actor}`), bin)
         Object.assign(env, profile.env)
         ;[command, commandArgs] = sandboxCommand({
-          worktree, kind: "agent", readOnly: options.sandboxReadOnly ?? [], inputs: mounts,
+          worktree, kind: "agent", readOnly: options.sandboxReadOnly ?? [], inputs: mounts, mounts: options.fixedMounts ?? [],
           underlay: [{ source: profile.state, target: stateDir() }],
           writable: [profile.root, ...(count > 1 ? [boardDir] : [])],
         }, bin, args, env)
@@ -312,7 +314,7 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
     for (const mount of mounts) mkdirSync(mount.target, { recursive: true })
     const verifyEnv = scrubEnv(process.env)
     const [command, commandArgs] = options.sandbox
-      ? sandboxCommand({ worktree: clean, kind: "verify", readOnly: [...options.sandboxReadOnly ?? [], ...options.verifyReadOnly ?? []], inputs: mounts }, "sh", ["-c", options.verify], verifyEnv)
+      ? sandboxCommand({ worktree: clean, kind: "verify", readOnly: [...options.sandboxReadOnly ?? [], ...options.verifyReadOnly ?? []], inputs: mounts, mounts: options.fixedMounts ?? [] }, "sh", ["-c", options.verify], verifyEnv)
       : ["sh", ["-c", options.verify]]
     const check = await launcher(command, commandArgs, { cwd: clean, env: verifyEnv, timeoutMs: options.timeoutMs })
     run.verified = check.code === 0 && !check.timedOut
