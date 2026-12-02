@@ -1,8 +1,9 @@
 import { execFile, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { promisify } from "node:util"
+import { isRateLimit } from "../plugin/policy.ts"
 import { forceRemove } from "../shared/fs.ts"
 import { stateDir } from "../shared/paths.ts"
 import { modelKey, type ModelRef } from "../shared/types.ts"
@@ -81,7 +82,29 @@ export interface AgentRun {
   /** Added or changed files a text review cannot read. Such a patch is not auto-selected. */
   binaryFiles: string[]
   rejected: string | null
+  /** Models the agent ran on, in order; more than one when a relay handed the session on. */
+  models: string[]
+  /** Token records by model from the agent's own ledger (sandboxed runs), for pricing mixed-model runs. */
+  ledger: LedgerEntry[]
 }
+
+/** Below this much time left, a relay would only start a model to be stopped. */
+export const MIN_RELAY_MS = 2 * 60_000
+export const RELAY_MESSAGE = "Continue the task from where you stopped. The previous model became unavailable, so another model is taking over this session; your conversation so far and your working directory are unchanged."
+
+/** Errors that mean the model or its provider cannot serve the agent now, as opposed to a fault in the work. */
+export function modelUnavailable(text: string): boolean {
+  return isRateLimit({ message: text }) || /free-limit|overloaded|temporarily unavailable|service unavailable|"status":\s*5\d\d|\b50[234]\b/i.test(text)
+}
+
+/** The OpenCode session an agent's events belong to, so a relay can continue it. */
+export function sessionOf(jsonl: string): string | null {
+  const ids = [...jsonl.matchAll(/"sessionID":\s*"(ses_[A-Za-z0-9]+)"/g)]
+  return ids.length ? ids[ids.length - 1]![1]! : null
+}
+
+/** The next model for an agent whose model became unavailable, or null to stop. */
+export type Relay = (failedModel: string) => Promise<{ model: ModelRef; effort?: string; env?: Record<string, string> } | null>
 
 export interface RoundResult { runDir: string; agents: AgentRun[]; winner: AgentRun | null; reason: string }
 
@@ -123,6 +146,8 @@ export interface RoundOptions {
   onLedger?: (entries: LedgerEntry[]) => void
   /** Read-only paths for the verify command alone, so agents never see the acceptance checks. */
   verifyReadOnly?: string[]
+  /** Picks a model to continue an agent's session when its model becomes unavailable. */
+  relay?: Relay
   /** Added to the agents' environment, for per-task limits. */
   agentEnv?: Record<string, string>
   launcher?: Launcher
@@ -316,9 +341,11 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
 
   const model = modelKey(options.model) + (options.effort ? `#${options.effort}` : "")
   const runs = await Promise.all(trees.map(async ({ actor, worktree, mounts }): Promise<AgentRun> => {
-    const args = ["run", "--standalone", "--format", "json", "--agent", options.agent ?? "gm-worker", "--model", model, "--title", `godmode ${actor}`]
-    if (options.allowShell) args.push("--auto")
-    args.push(workerPrompt(options.task, actor, count, options.feedback, inputs.map((i) => i.name), Boolean(options.seedPatch), options.researchBrief, options.handover))
+    const prompt = workerPrompt(options.task, actor, count, options.feedback, inputs.map((i) => i.name), Boolean(options.seedPatch), options.researchBrief, options.handover)
+    const argsFor = (modelArg: string, session: string | null, message: string) => [
+      "run", "--standalone", "--format", "json", "--agent", options.agent ?? "gm-worker", "--model", modelArg, "--title", `godmode ${actor}`,
+      ...(session ? ["--session", session] : []), ...(options.allowShell ? ["--auto"] : []), message,
+    ]
     const env: NodeJS.ProcessEnv = { ...scrubEnv(process.env), OPENCODE_DISABLE_AUTOUPDATE: "1" }
     if (count > 1) Object.assign(env, { GODMODE_BOARD: board, GODMODE_ACTOR: actor })
     Object.assign(env, options.agentEnv)
@@ -329,35 +356,60 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
     // The plugin reports the clock to the agent, since a limit stated only in the prompt is not kept.
     Object.assign(env, { GODMODE_STARTED_MS: String(started), GODMODE_DEADLINE_MS: String(started + options.timeoutMs) })
     if (options.verifyOnly)
-      return { actor, worktree, exitCode: 0, timedOut: false, ...parseRunOutput(""), stderr: "", patch: "", files: [], binaryFiles: [], rejected: null, touchedTests: false, verified: null, verifyOutput: "" }
+      return { actor, worktree, exitCode: 0, timedOut: false, ...parseRunOutput(""), stderr: "", patch: "", files: [], binaryFiles: [], rejected: null, touchedTests: false, verified: null, verifyOutput: "", models: [], ledger: [] }
     let profile: AgentProfile | null = null
-    let result: ProcessResult
+    let result!: ProcessResult
+    let lastErrors: string[] = []
+    const models: string[] = []
+    let ledger: LedgerEntry[] = []
     try {
-      let command = bin, commandArgs = args
       if (options.sandbox) {
         const readOnlyDirs = [...(options.fixedMounts ?? []).map((m) => m.target), ...(options.sandboxReadOnly ?? []).map((p) => resolve(p))]
         profile = await createProfile(join(runDir, `profile-${actor}`), join(runDir, `state-${actor}`), bin, readOnlyDirs)
         Object.assign(env, profile.env)
-        ;[command, commandArgs] = sandboxCommand({
-          worktree, kind: "agent", readOnly: options.sandboxReadOnly ?? [], inputs: mounts, mounts: options.fixedMounts ?? [], gpu: options.gpu ?? false,
-          underlay: [{ source: profile.state, target: stateDir() }],
-          writable: [profile.root, ...(count > 1 ? [boardDir] : [])],
-        }, bin, args, env)
       }
-      result = await launcher(command, commandArgs, { cwd: worktree, env, timeoutMs: options.timeoutMs, stdoutFile: logFile })
+      // The relay: when a model becomes unavailable mid-task (a free limit, a rate limit, an overloaded provider),
+      // the same session continues on the next model with its history and working directory intact.
+      let current = model, session: string | null = null, message = prompt
+      for (;;) {
+        models.push(current)
+        const left = started + options.timeoutMs - Date.now()
+        const args = argsFor(current, session, message)
+        const [command, commandArgs] = profile
+          ? sandboxCommand({
+              worktree, kind: "agent", readOnly: options.sandboxReadOnly ?? [], inputs: mounts, mounts: options.fixedMounts ?? [], gpu: options.gpu ?? false,
+              underlay: [{ source: profile.state, target: stateDir() }],
+              writable: [profile.root, ...(count > 1 ? [boardDir] : [])],
+            }, bin, args, env)
+          : [bin, args]
+        const before = statSync(logFile).size
+        result = await launcher(command, commandArgs, { cwd: worktree, env, timeoutMs: Math.max(1000, left), stdoutFile: logFile })
+        // The log file is complete; the in-memory copy is capped. Injected launchers may not write it.
+        if (statSync(logFile).size === before && result.stdout) appendFileSync(logFile, result.stdout)
+        const hop = readFileSync(logFile, "utf8").slice(before)
+        lastErrors = parseRunOutput(hop).errors
+        // A timeout is the harness stopping a working agent, not an error of the model or the provider.
+        if (result.code !== 0 && !result.timedOut && !lastErrors.length) lastErrors.push(result.stderr.slice(-500).trim() || `exit ${result.code}`)
+        session = sessionOf(hop) ?? session
+        const unavailable = !result.timedOut && lastErrors.length > 0 && modelUnavailable(`${lastErrors.join(" ")} ${result.stderr.slice(-2000)}`)
+        if (!unavailable || !options.relay || started + options.timeoutMs - Date.now() < MIN_RELAY_MS) break
+        const next = await options.relay(current).catch(() => null)
+        if (!next) break
+        Object.assign(env, next.env ?? {})
+        current = modelKey(next.model) + (next.effort ? `#${next.effort}` : "")
+        // Without a session there is no history to continue, so the next model gets the original prompt.
+        message = session ? RELAY_MESSAGE : prompt
+      }
     } finally {
       if (profile) {
         // The profile holds a copy of the access token, so it goes even if accounting fails or the run is kept.
-        try { options.onLedger?.(readAgentLedger(profile, started)) } finally { destroyProfile(profile) }
+        try { ledger = readAgentLedger(profile, started); options.onLedger?.(ledger) } finally { destroyProfile(profile) }
       }
     }
-    // The log file is complete; the in-memory copy is capped. Injected launchers may not write it.
-    let output = readFileSync(logFile, "utf8")
-    if (!output) { output = result.stdout; writeFileSync(logFile, output, { mode: 0o600 }) }
-    const parsed = parseRunOutput(output)
-    // A timeout is the harness stopping a working agent, not an error of the model or the provider.
-    if (result.code !== 0 && !result.timedOut && !parsed.errors.length) parsed.errors.push(result.stderr.slice(-500).trim() || `exit ${result.code}`)
-    return { actor, worktree, exitCode: result.code, timedOut: result.timedOut, ...parsed, stderr: result.stderr.slice(-2000), patch: "", files: [], binaryFiles: [], rejected: null, touchedTests: false, verified: null, verifyOutput: "" }
+    const parsed = parseRunOutput(readFileSync(logFile, "utf8"))
+    // Only the last model's errors describe how the agent ended; earlier ones were handed over.
+    parsed.errors = lastErrors
+    return { actor, worktree, exitCode: result.code, timedOut: result.timedOut, ...parsed, stderr: result.stderr.slice(-2000), patch: "", files: [], binaryFiles: [], rejected: null, touchedTests: false, verified: null, verifyOutput: "", models, ledger }
   }))
 
   for (const run of runs) {

@@ -10,7 +10,7 @@ import { taskHash, type RoundLog, type RunLog } from "../runlog.ts"
 import { checkChecker, checkerTable, type CheckerPatches } from "./checker.ts"
 import { carryPrompt, readDigest } from "./carry.ts"
 import { runResearch, type ResearchReport } from "./research.ts"
-import { applyPatch, checkerCrashed, cleanup, runRound, type Launcher, type RoundResult } from "./runner.ts"
+import { applyPatch, checkerCrashed, cleanup, runRound, type AgentRun, type Launcher, type Relay, type RoundResult } from "./runner.ts"
 
 /** Free models offered to the first round of a verified solve. */
 export interface FreeFirst {
@@ -162,6 +162,41 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
     decision = { level, reasons, backend: decision.backend }
   }
 
+  /**
+   * The relay hands a running agent's session to the next model when its model becomes unavailable: the next
+   * qualified free model, then the paid model within the budget and the task cap. The agent keeps its history and
+   * working directory, so switching between free and paid needs no new round.
+   */
+  const relay: Relay = async (failed) => {
+    const key = failed.replace(/#.*$/, "")
+    if (key !== modelKey(options.model)) {
+      const [providerID, ...id] = key.split("/")
+      safely(() => { options.freeFirst?.recordFailure?.({ providerID: providerID as ModelRef["providerID"], id: id.join("/") }, "rate-limit") }, undefined)
+    }
+    freeTried.add(key)
+    const free = safely(() => options.freeFirst?.fallbacks() ?? [], []).find((m) => !freeTried.has(modelKey(m)))
+    if (free) {
+      freeTried.add(modelKey(free))
+      log(`  relay: ${failed} unavailable; the session continues on ${modelKey(free)}`)
+      return { model: free }
+    }
+    if (key === modelKey(options.model) || !options.paid) return null
+    const verdict = await budget.verdict().catch(() => null)
+    if (!verdict?.allowPaid) { log(`  relay: ${failed} unavailable; no free model left and paid use is not allowed (${verdict?.reason ?? "budget check failed"})`); return null }
+    // Paid work that follows free work starts at level 1, as a paid round after a free one does.
+    const left = capUsd(1) - cost
+    if (!(left > 0)) { log(`  relay: ${failed} unavailable; no free model left and the task cap is spent`); return null }
+    const effort = options.effort ?? effortFor(1)
+    log(`  relay: ${failed} unavailable; no free model left, the session continues on ${modelKey(options.model)} (paid)`)
+    return {
+      model: options.model, ...(effort && options.efforts.includes(effort) ? { effort } : {}),
+      env: { GODMODE_TASK_CAP_USD: String(left), GODMODE_TASK_SINCE: String(Date.now()) },
+    }
+  }
+  /** Prices each agent from its own ledger, which names the model of every request, so relayed runs are charged right. */
+  const agentCost = (a: { tokens: AgentRun["tokens"]; ledger?: AgentRun["ledger"] }, model: ModelRef, paid: boolean) =>
+    a.ledger?.length ? a.ledger.reduce((n, e) => n + (budget.costOf(e.model, e.tokens) ?? 0), 0) : paid ? budget.costOf(model, a.tokens) ?? 0 : 0
+
   const wantsResearch = options.research === true || options.research === "only"
   // The same free choice serves research and, when there is an acceptance check, the first build round.
   const firstFree = wantsResearch || options.verify ? safely(() => options.freeFirst?.pick() ?? null, null) : null
@@ -188,6 +223,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
           sandbox: options.sandbox, sandboxReadOnly: options.sandboxReadOnly, inputs: options.inputs,
           fixedMounts: options.fixedMounts, gpu: options.gpu,
           onLedger: (entries) => { for (const e of entries) budget.record?.(e.sessionID, e.model, e.tokens, e.atMs, e.requestId) },
+          relay,
         })
         research = report
         cost += report.costUsd
@@ -196,7 +232,8 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
         log(report.brief
           ? `research: ${report.model}, ${report.briefChars} char brief saved to ${report.briefPath}`
           : `research: no usable brief (${report.reason}); continuing without it`)
-        if (!report.brief && firstFree)
+        // The relay already recorded a limit it handed over; do not count the same failure twice.
+        if (!report.brief && firstFree && !freeTried.has(modelKey(firstFree)))
           safely(() => { options.freeFirst?.recordFailure?.(firstFree, report.rateLimited ? "rate-limit" : "error") }, undefined)
       } catch (error) {
         const reason = String(error instanceof Error ? error.message : error).slice(0, 300)
@@ -241,6 +278,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
         sandbox: options.sandbox, sandboxReadOnly: options.sandboxReadOnly, inputs: options.inputs,
         fixedMounts: options.fixedMounts, gpu: options.gpu,
         onLedger: (entries) => { for (const e of entries) budget.record?.(e.sessionID, e.model, e.tokens, e.atMs, e.requestId) },
+        relay,
       })
       cost += report.costUsd
       modelsUsed.add(report.model)
@@ -282,6 +320,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       ...(effort ? { effort } : {}), ...(feedback ? { feedback } : {}),
       ...(researchBrief ? { researchBrief } : {}),
       ...(handover ? { handover } : {}),
+      relay,
       ...(options.launcher ? { launcher: options.launcher } : {}),
       ...(options.inputs ? { inputs: options.inputs } : {}),
       ...(options.fixedMounts ? { fixedMounts: options.fixedMounts } : {}),
@@ -302,11 +341,11 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       agents: result.agents.map((a) => ({
         actor: a.actor, verified: a.verified, files: a.files.length, touchedTests: a.touchedTests, timedOut: a.timedOut,
         errors: a.errors.slice(0, 3), skills: a.skills, tools: a.tools, steps: a.steps, tokens: a.tokens,
-        costUsd: roundPaid ? budget.costOf(roundModel, a.tokens) ?? 0 : 0,
+        costUsd: agentCost(a, roundModel, roundPaid),
       })),
     })
     for (const agent of result.agents) {
-      cost += roundPaid ? budget.costOf(roundModel, agent.tokens) ?? 0 : 0
+      cost += agentCost(agent, roundModel, roundPaid)
       log(`  ${agent.actor}: ${agent.files.length} file(s) changed, verify=${agent.verified}${agent.timedOut ? ", timed out" : ""}${agent.errors.length ? `, error: ${agent.errors[0]!.slice(0, 200)}` : ""}`)
     }
     log(`  ${result.reason}`)

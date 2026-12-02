@@ -106,7 +106,7 @@ test("free-first fails on a free coder, then starts paid at level 1 from that pa
   ])
 })
 
-test("a free limit or error moves sideways, then to paid, without raising the level", async () => {
+test("a free limit relays the agent sideways, then to paid, inside one round", async () => {
   const models: string[] = []
   const caps: (string | undefined)[] = []
   let verdicts = 0
@@ -129,8 +129,8 @@ test("a free limit or error moves sideways, then to paid, without raising the le
   }
   const result = await solve(base)
   assert.equal(result.stopped, "verified")
-  assert.deepEqual(models, ["opencode/free-a", "opencode/free-b", "opencode-go/m#low"])
-  assert.deepEqual(result.rounds.map((r) => r.decision.level), [2, 2, 1])
+  assert.deepEqual(models, ["opencode/free-a", "opencode/free-b", "opencode-go/m#low"], "paid after free starts at level 1's effort")
+  assert.deepEqual(result.rounds.map((r) => r.decision.level), [2], "the switch needs no new round")
   assert.deepEqual(caps, [undefined, undefined, "1"], "free rounds are never charged against task caps")
   assert.equal(verdicts, 1, "the budget is consulted only for the paid round")
 })
@@ -291,4 +291,35 @@ test("a failed round's lessons reach the next round through a read-only handover
   const off = await solve(options(agent, { maxRounds: 3, taskCapPercent: 5, carry: false }))
   assert.equal(off.stopped, "verified")
   assert.equal(handoverPrompts.length, 1, "carry: false skips the handover")
+})
+
+test("a model that becomes unavailable mid-task hands its live session to the next model", async () => {
+  const calls: string[][] = []
+  const agent: Launcher = async (command, args, opts) => {
+    if (command === "sh") return launch(command, args, opts)
+    calls.push(args)
+    const model = args[args.indexOf("--model") + 1]!
+    const session = JSON.stringify({ type: "step_start", sessionID: "ses_abc123", part: { type: "step-start" } })
+    if (model === "opencode/free-a") {
+      writeFileSync(join(opts.cwd, "a.txt"), "half\n")
+      const error = JSON.stringify({ type: "error", sessionID: "ses_abc123", error: { type: "provider.free-limit", message: "Free usage limit reached", status: 429 } })
+      return { code: 1, timedOut: false, stderr: "", stdout: `${session}\n${error}\n` }
+    }
+    assert.equal(readFileSync(join(opts.cwd, "a.txt"), "utf8"), "half\n", "the working directory is unchanged")
+    writeFileSync(join(opts.cwd, "a.txt"), "1\n")
+    return { code: 0, timedOut: false, stderr: "", stdout: `${session}\n` }
+  }
+  const failures: string[] = []
+  const result = await solve(options(agent, {
+    maxRounds: 1, freeFirst: { pick: () => freeA, fallbacks: () => [freeA], recordFailure: (m, kind) => failures.push(`${modelKey(m)} ${kind}`) },
+  }))
+  assert.equal(result.stopped, "verified")
+  assert.equal(calls.length, 2)
+  const second = calls[1]!
+  assert.equal(second[second.indexOf("--session") + 1], "ses_abc123", "the same session continues")
+  assert.equal(second[second.indexOf("--model") + 1], "opencode-go/m#low")
+  assert.match(second.at(-1)!, /Continue the task from where you stopped/)
+  assert.deepEqual(failures, ["opencode/free-a rate-limit"])
+  assert.deepEqual(result.rounds[0]!.result.agents[0]!.models, ["opencode/free-a", "opencode-go/m#low"])
+  assert.deepEqual(result.rounds[0]!.result.agents[0]!.errors, [], "the handed-over error does not mark the agent as failed")
 })

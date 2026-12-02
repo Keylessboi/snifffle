@@ -34,6 +34,8 @@ export interface ResearchOptions {
   onLedger?: RoundOptions["onLedger"]
   /** Replaces the standard research prompt, for other read-only jobs such as the handover between rounds. */
   prompt?: string
+  /** Continues the session on another model if this one becomes unavailable. */
+  relay?: RoundOptions["relay"]
 }
 
 /** The researcher is asked for a brief, never for a patch. */
@@ -82,12 +84,16 @@ export async function runResearch(options: ResearchOptions): Promise<ResearchRep
       ...(options.gpu ? { gpu: true } : {}),
       ...(options.sandbox ? { sandbox: true, sandboxReadOnly: options.sandboxReadOnly ?? [] } : {}),
       ...(options.onLedger ? { onLedger: options.onLedger } : {}),
+      ...(options.relay ? { relay: options.relay } : {}),
     })
   } catch (error) {
     return unavailable(`research round could not start: ${String(error instanceof Error ? error.message : error).slice(0, 300)}`)
   }
   const agent = round.agents[0]!
-  const costUsd = options.paid ? options.costOf?.(options.model, agent.tokens) ?? 0 : 0
+  // A relayed session may have run on several models; its ledger prices each request by its own model.
+  const costUsd = agent.ledger.length
+    ? agent.ledger.reduce((n, e) => n + (options.costOf?.(e.model, e.tokens) ?? 0), 0)
+    : options.paid ? options.costOf?.(options.model, agent.tokens) ?? 0 : 0
   const errors = agent.errors.join(" ")
   const detail = `${errors} ${agent.stderr}`.trim()
   const rateLimited = isRateLimit({ message: detail })
