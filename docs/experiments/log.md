@@ -116,3 +116,17 @@ DeepSeek V4.1 Flash on OpenCode Go ($100/month allowance); the provider meter ag
   Holm-corrected across arms in the generation; cost and wall time per pass reported next to it. A candidate goes to the
   guard split (20 tasks) only if it gains at least 3 net tasks without raising cost per pass by more than 3×.
   Promotion to default needs the owner's verdict (docs/rsi.md, gate 3).
+
+## EXP-011 Compiler builds of the 0 A.D. engine (controlled, small)
+- **Change**: the engine built from verified source on GitHub Actions in three variants: `baseline` (upstream flags,
+  debug info), `native` (minimal flags, tuned for the build machine's x86-64 level), `lto` (plus link-time
+  optimisation). Compared with Debian's packaged engine, same optimized data, same map, GPU (virgl), 60 s per run,
+  interleaved over 3 rounds.
+- **Result**: mean FPS Debian 80.9, baseline 77.0, native 77.1, lto 77.1. Per-round change against Debian: baseline
+  -10% to +1%, native -15% to +9%, lto -17% to +8%. Memory 712–719 MB everywhere. Machine speed fell from 94 to 64 FPS
+  across the rounds, larger than any build effect. **Conclusion**: no measurable gain from compiler flags; frame time
+  is bound by the GPU and the virtualised driver, not by engine CPU code. The FPS goal needs rendering or data changes.
+  Side result: the LTO binary is 6.5 MB against 375 MB for the debug build.
+- **Lead error**: the first attempt timed out on every CI build (2.25 h, no model cost). The CI builds look for game
+  data beside the binary (`../data`), not in `/usr/share/games/0ad`, and the lead skipped a short start-up test before
+  the long run. A 10-second smoke run now comes first.
