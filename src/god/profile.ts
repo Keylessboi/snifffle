@@ -19,6 +19,9 @@ export interface AgentProfile {
   state: string
 }
 
+/** How long an agent waits for a provider's response headers before OpenCode retries. */
+export const HEADER_TIMEOUT_MS = 60_000
+
 const hostData = () => join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "opencode", "opencode.db")
 
 /** Copies credential rows with every renewal secret removed. Values are never logged. */
@@ -55,10 +58,33 @@ function snapshotDb(from: string, to: string): void {
   try { db.prepare("VACUUM INTO ?").run(to) } finally { db.close() }
 }
 
+/**
+ * Adds read permission for the sandbox's read-only mounts to an agent definition. Without it OpenCode's read tool
+ * refuses them as external directories, agents dump the files through the shell instead (more context), and a
+ * researcher, which has no shell, reports them as unreadable (PERF-1 audit). Writes stay impossible: the sandbox
+ * mounts these paths read-only, and the edit rules are unchanged.
+ */
+export function allowReadOnlyDirs(agentMarkdown: string, dirs: string[]): string {
+  if (!dirs.length) return agentMarkdown
+  const end = agentMarkdown.indexOf("\n---", 4)
+  if (!agentMarkdown.startsWith("---\n") || end < 0 || !/\npermissions:\n/.test(agentMarkdown.slice(0, end))) return agentMarkdown
+  const rules = dirs.map((dir) => `\n  - action: external_directory\n    resource: ${JSON.stringify(`${dir.replace(/\/+$/, "")}/*`)}\n    effect: allow`).join("")
+  return agentMarkdown.slice(0, end) + rules + agentMarkdown.slice(end)
+}
+
 /** `state` sits outside `root`, so the agent, which can write `root`, cannot swap it for a link. */
-export async function createProfile(root: string, state: string, opencodeBin = "opencode"): Promise<AgentProfile> {
+export async function createProfile(root: string, state: string, opencodeBin = "opencode", readOnlyDirs: string[] = []): Promise<AgentProfile> {
   try {
-    return await build(root, state, opencodeBin)
+    const profile = await build(root, state, opencodeBin)
+    const agents = join(root, "config", "opencode", "agents")
+    if (readOnlyDirs.length && existsSync(agents)) for (const name of readdirSync(agents)) {
+      const path = join(agents, name)
+      // The installed definitions are links into the project; the profile gets its own edited copies.
+      const text = readFileSync(path, "utf8")
+      forceRemove(path)
+      writeFileSync(path, allowReadOnlyDirs(text, readOnlyDirs), { mode: 0o600 })
+    }
+    return profile
   } catch (error) {
     destroyProfile({ root, state })
     throw error
@@ -72,7 +98,11 @@ async function build(root: string, state: string, opencodeBin: string): Promise<
   install(join(dirs.config!, "opencode"))
   // OpenCode's search tool needs a provider key or an interactive choice, which an unattended run cannot give,
   // so it is turned off; agents search by fetching keyless search pages instead (see gm-researcher).
-  writeFileSync(join(dirs.config!, "opencode", "opencode.jsonc"), JSON.stringify({ $schema: "https://opencode.ai/config.json", websearch: false }, null, 2))
+  // A stalled provider cost one agent 300 s before its retry (PERF-1 audit); a minute is ample for headers.
+  const stall = { options: { headerTimeout: HEADER_TIMEOUT_MS } }
+  writeFileSync(join(dirs.config!, "opencode", "opencode.jsonc"), JSON.stringify({
+    $schema: "https://opencode.ai/config.json", websearch: false, provider: { opencode: stall, "opencode-go": stall },
+  }, null, 2))
   const env = {
     XDG_CONFIG_HOME: dirs.config!, XDG_DATA_HOME: dirs.data!, XDG_STATE_HOME: dirs.state!, XDG_CACHE_HOME: dirs.cache!,
     OPENCODE_DISABLE_AUTOUPDATE: "1",

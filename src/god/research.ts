@@ -32,6 +32,8 @@ export interface ResearchOptions {
   fixedMounts?: RoundOptions["fixedMounts"]
   gpu?: boolean
   onLedger?: RoundOptions["onLedger"]
+  /** Replaces the standard research prompt, for other read-only jobs such as the handover between rounds. */
+  prompt?: string
 }
 
 /** The researcher is asked for a brief, never for a patch. */
@@ -44,13 +46,18 @@ export function researchPrompt(task: string): string {
     "Task:",
     task,
     "",
-    "Answer with a research brief in this order and nothing else:",
+    // PERF-1: a brief built from upstream documentation recommended a change the environment already made, and called
+    // readable files unreadable. Deep-research agents propagate unchecked claims (arXiv 2601.22984), so each claim is tagged.
+    "Before the web, read the files and installed software the task names (configuration, scripts, data paths): the environment in use beats upstream documentation, which may describe a different version.",
+    "Tag every fact: [checked here: file:line] when you read it in this environment, [upstream: URL] when it comes from documentation or source that may differ from what is installed, [guess] otherwise. If you could not read something, quote the error instead of saying it is unreadable.",
+    "Research the task's core problem in several kinds of source: official documentation, source code, issue trackers, engineering write-ups and papers (Semantic Scholar, arXiv and others). Report what each kind gave, or that nothing relevant came up.",
+    "",
+    "Answer with a research brief in this order and nothing else, in under 8000 characters:",
     "1. The goal and success measure as you understand them.",
-    "2. Relevant facts, each with a source (URL or file:line). Label guesses as guesses, separately from the facts.",
-    "3. At least two candidate approaches, with evidence for and against each.",
-    "4. The approach you recommend, and why.",
-    "5. Risks, and how to check each one.",
-    "6. Open questions.",
+    "2. Candidate approaches, ranked, with the evidence for and against each.",
+    "3. Relevant facts, each tagged as above.",
+    "4. Risks, and how to check each one.",
+    "5. Open questions.",
   ].join("\n")
 }
 
@@ -64,7 +71,7 @@ export async function runResearch(options: ResearchOptions): Promise<ResearchRep
   let round
   try {
     round = await runRound({
-      repo: options.repo, task: researchPrompt(options.task), agents: 1, agent: RESEARCH_AGENT,
+      repo: options.repo, task: options.prompt ?? researchPrompt(options.task), agents: 1, agent: RESEARCH_AGENT,
       model: options.model, ...(options.effort ? { effort: options.effort } : {}),
       // Unattended runs cannot answer permission questions, so the researcher's allowed web tools would stall.
       // --auto approves only what its agent file does not deny; edits, shell and subagents stay denied.

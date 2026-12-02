@@ -265,3 +265,15 @@ test("output is saved while the process is still running", async () => {
   assert.equal(readFileSync(file, "utf8"), "early\n")
   await running
 })
+
+test("a profile's agents may read the sandbox's read-only mounts, and nothing else changes", async () => {
+  const { allowReadOnlyDirs } = await import("../src/god/profile.ts")
+  const md = "---\ndescription: x\npermissions:\n  - action: external_directory\n    resource: \"*\"\n    effect: deny\n---\nBody\n"
+  const out = allowReadOnlyDirs(md, ["/opt/gmcheck/", "/usr/share/games/0ad"])
+  assert.ok(out.endsWith("    effect: allow\n---\nBody\n"))
+  assert.match(out, /resource: "\/opt\/gmcheck\/\*"\n    effect: allow/)
+  assert.match(out, /resource: "\/usr\/share\/games\/0ad\/\*"/)
+  assert.ok(out.indexOf("effect: deny") < out.indexOf("effect: allow"), "the allow comes after the general deny")
+  assert.equal(allowReadOnlyDirs(md, []), md)
+  assert.equal(allowReadOnlyDirs("no front matter", ["/opt"]), "no front matter")
+})

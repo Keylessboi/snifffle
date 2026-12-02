@@ -142,3 +142,125 @@ DeepSeek V4.1 Flash on OpenCode Go ($100/month allowance); the provider meter ag
   when it has none, have the agent write them first. Grading still uses a copy the agent cannot change.
 - **Lead error**: the overnight queue never started EXP-009: its wait loop looked for the baseline by a name that also
   appeared in the loop's own command line, so it waited on itself. No cost; noticed in the morning.
+
+## PERF-CHECK Acceptance check for open-ended 0 A.D. optimization (lead-owned, 2026-12-02)
+- **Design**: the candidate may ship an overlay mod (`gmperf`) and engine settings only; simulation and map files and
+  anything that pauses or slows the simulation are refused. FPS: interleaved 60 s runs (untouched vs candidate,
+  alternating order); gain = geometric mean of per-round ratios; pass needs +10% overall and +3% in every round.
+  Visual: one frame each, paused by a lead mod at simulation time 10 s, SSIM ≥ 0.97. Runs on a headless Weston GL
+  compositor on the GPU, so nothing appears on the owner's screen.
+- **Calibration**: untouched vs untouched SSIM 0.986–0.989. Shadows off: +40.9% FPS (rounds +52.6%, +30.0%),
+  SSIM 0.923 → recorded as performance mode, fails. No-op mod: −2.5% (rounds −11.0%, +6.7%), SSIM 0.989 → fails.
+  Per-round noise is about ±11%, hence the per-round minimum; any pass is re-confirmed with 6 rounds.
+- **Why a paused frame**: unpaused screenshots varied 0.93–0.98 SSIM from unit motion alone, overlapping a real visual
+  change (0.91). Pausing separates them (0.986 vs 0.915).
+
+## PERF-1 Open-ended optimization, run 1 (2026-12-02, 11:36–14:45Z)
+- **Setup**: `gm solve` with research on, 3 rounds, task cap $3, 60 min per agent, the open-ended brief (goal,
+  measurement and limits only; no method named).
+- **Result**: fail; no round left a change in the repository, so the check had nothing to judge. Cost $0.04
+  (rounds 1–2 on free models, round 3 on DeepSeek V4.1 Flash at low effort: 35 requests, $0.0365).
+- **What the agents did (glows)**: built their own interleaved A/B and SSIM scripts and matched the check's
+  reference SSIM (0.987); used the engine profiler; downloaded and read the engine source (material manager, actor
+  quality, shadow casting); measured settings and data candidates instead of guessing. Best measurements, each a
+  single pair (noisy): material quality 5 +3.7% / SSIM 0.967; material quality 3 +17% / 0.912; simpler terrain
+  materials +7.5% / 0.909; water reflections off +6.5% / 0.917; render scale 0.8–0.9 with upscaling 0.89–0.91 SSIM;
+  parallax steps reduced SSIM 0.983–0.990 with no clear gain. None reached +10% at SSIM ≥ 0.97.
+- **Failures (grows)**: (1) every agent kept candidates in `/tmp` and planned to copy the winner at the end; all three
+  hit the time limit first. (2) Each A/B pair costs about 3 minutes, so an hour fits 15–20 measurements, and single
+  pairs are within noise (untouched FPS ranged 59–99 across the run). (3) Round 2 lost time on 404s fetching source
+  from GitHub before finding the Debian source tarball, and left a stray `t.cpp` (the 404 page) as its only change.
+  (4) Round 3 started from scratch rather than from round 2's findings; the harness passes the research brief between
+  rounds but not the previous agents' measurements.
+- **Changes for run 2** (owner-approved): agent limit 60 → 90 min; brief gains a "Time limit" section: only what is in
+  the repository when stopped is judged, keep the best result so far in `mod/` and `settings.cfg` at all times.
+  Open candidate harness change, not yet made: carry each failed round's measurements into the next round's prompt.
+
+## PERF-1 transcript audit (2026-12-02; four Haiku 5.5 reviewers, read-only, lead spot-checked)
+Method: one reviewer per round transcript plus one for the research step, each asked for time, token, wasted-action and
+missed-information accounting with event numbers. Lead re-checked three claims against the raw transcripts (round 1
+shadowpcf SSIM 0.9786; round 2 Read denials; benchmark CAPS) — all held.
+- **Time**: benchmarking took 62–90% of each hour; model thinking 1–18%. Each bench run costs 40–50 s wall for a
+  10–30 s measurement (start-up and map load), so agents fit only 50–64 runs per hour, half of them repeats of the
+  untouched game. Round 3 batched 8–10 runs per shell call (10–13 min blocked, no checkpoint possible) and lost 300 s
+  to a provider stall (response-header timeout). Round 2 spent its last 3 min downloading the 146 MB source tarball.
+- **Tokens and context**: per round about 80–135k uncached input, 6–13k output, 14–25k reasoning, 1.2–4.5M cache
+  reads; context grew to 65–100k. 40–50k tokens per round were tool output, mostly whole-file dumps of the check's
+  scripts, process/CPU listings and zip listings that were never used. Round 1 parsed the same 41 MB profiler trace
+  five times with four parsers.
+- **Harness defect (permission)**: OpenCode's Read tool refused mounted read-only paths (`external_directory`), so the
+  researcher reported the check's scripts as unreadable and coders dumped them through the shell instead (bigger
+  context, wrong claim in the brief).
+- **Research brief**: about half sourced facts, half process text. Its top recommendation (lift the frame cap) was
+  inert — the benchmark already lifts it — and another (lower render scale with the default upscaler) fails the
+  benchmark's validity check in every round. Config values came from upstream master, not the installed 0.27.0
+  defaults, which it never read. No papers or arXiv were consulted. At least 10 fetches hit 403/404/429 or bot walls.
+- **Missed information**: each round measured settings that passed the visual bar with roughly +2–5% FPS (single
+  pairs), never combined or saved them; profiler splits (render ~7–8 ms, buffer swap ~3–4 ms of ~16 ms) were recorded
+  but not tied to any candidate; no round received the previous rounds' measurements; single short pairs sat inside
+  the measured noise (untouched FPS 57–100 across runs).
+- **Harness fixes proposed (not yet made)**, ranked by cost of the waste: (1) the checkpoint rule (done for run 2
+  in the brief) plus a harness-side repo snapshot so a timed-out agent still leaves its last state; (2) an
+  elapsed/remaining-time signal to the agent; (3) let Read open the sandbox's read-only mounts; (4) cap tool output
+  size; (5) a facts file carried between rounds (measurements, failures, noise) instead of a fresh start; (6) a
+  research step that reads installed files first, tags each claim installed-verified / upstream-only / guess, and
+  searches papers including arXiv; (7) a shorter provider stall timeout and a cap on a single shell call's duration;
+  (8) a benchmark A/B helper that reports noise, so agents stop writing their own.
+
+## PERF-2 Open-ended optimization, run 2 (2026-12-02, 16:59–18:30Z)
+- **Changes from PERF-1**: agent limit 90 min; brief gained the "Time limit" section (keep the best result in the
+  repository at all times; only the repository is judged).
+- **Result**: fail, $0.046. The free tier was exhausted for the day (HTTP 429 "free usage limit"), so research produced
+  no brief and the free round errored at once; the harness then ran DeepSeek V4.1 Flash (paid, low effort) for the full
+  90 min. That agent read the whole brief, including the new section, yet wrote every script and candidate under
+  `/tmp` and never touched `mod/` or `settings.cfg` (75 tool calls; last 10 min reading engine source and profiling
+  material quality levels). Nothing to judge again.
+- **Conclusion**: a written instruction is not enough; saving progress has to be enforced by the harness (time signal
+  and snapshot), as proposed in the PERF-1 audit.
+- **Harness defect**: the run stopped after 2 of 3 rounds with "all agents errored": a timed-out agent counts as an
+  error, so one free-tier 429 plus one timeout ended the run without its third round.
+
+## HARNESS-2 Changes from the PERF-1/PERF-2 audits (2026-12-02; owner approved "build all harness fixes")
+Each problem found in the audits was researched before the fix (papers via arXiv and the web; preprints unless noted,
+mostly evaluated by their own authors). Verified with unit tests (161 pass) and live OpenCode runs (paid DeepSeek V4.1
+Flash, under $0.01 in total).
+- **Timeouts are not model errors.** A timed-out agent produced an empty "error", so the router demoted a free model for
+  the task's length (Hy4 Flash Free, after PERF-1) and PERF-2 stopped after 2 of 3 rounds ("all agents errored").
+  A timeout is now a real attempt: no failure is recorded against the model, and the run continues. Failure attribution
+  is unreliable in general (Who&When, arXiv 2505.00212: best method 53.5% agent-level accuracy), so infrastructure
+  events are classified before any model is blamed.
+- **Every qualified free model is tried** before the paid model (was: one fallback), and rounds that never reached a
+  model do not use up the task's rounds. The real limit on free models was the privacy filter: under `strict`, 2 of
+  13 free models qualified. The owner set `privacy: "open"` locally (2026-12-02).
+- **Clock.** The plugin appends "[harness clock] N of M min used" to a tool result at each tenth of the budget and at
+  every call in the last fifth, with the rule that only the working directory is judged, and "stop exploring, save
+  now" from 80%. Basis: a budget stated only in the prompt is not kept, harness-injected timing is (On the Clock,
+  arXiv 2610.10833); reminders reduce instruction drift (arXiv 2510.07777). Live: the model quoted the note back.
+- **Shell calls capped at 5 min** (and never past the deadline); longer commands move to the background, where the agent
+  can keep working (asynchronous tool use: arXiv 2605.15077, 2410.21620). Live: a 100 s command moved to the background
+  at the 60 s cap the test set.
+- **Read access to read-only mounts.** Each sandboxed profile's agent files allow `external_directory` for the mounts.
+  Live: the read tool opened `/opt/gmcheck/ab.py`, which it refused in PERF-1.
+- **Tool output cap 12 000 → 6 000 characters** (full text spilled to a file). Masking or trimming observations matches
+  summarisation at lower cost (arXiv 2508.21433). Live: a 20 000-character result arrived as 6 000 plus a spill path.
+- **Provider header timeout 60 s** in each agent profile (PERF-1 lost 300 s to one stall).
+- **Handover between rounds.** After a failed round a read-only agent (free model first, else paid at low effort,
+  20 min limit) reads a compact transcript digest and the check output and writes: measured facts with their repeats,
+  the problems that forced revisions, research on each problem in several kinds of source, environment facts, and why
+  the check failed. It is quoted to the next round as data. Short procedural lessons transfer better than raw
+  trajectories (arXiv 2604.27003); naive memory layers often lose to raw history (arXiv 2610.34073), so this is a
+  candidate to compare against plain transcript retrieval.
+- **Research on every problem.** Workers may now fetch web pages and are told to research any problem that forces a
+  revision (docs, source, issue trackers, write-ups, Semantic Scholar, arXiv) before trying again. The research step
+  reads the installed environment first and tags every fact [checked here] / [upstream] / [guess], because deep-research
+  agents propagate unchecked claims (DeepHalluBench, arXiv 2601.22984).
+- **A/B tool for the 0 A.D. check** (`/opt/gmcheck/ab.py`): interleaved rounds, geometric-mean gain, an approximate
+  interval and an A/A noise mode. Basis: paired, interleaved measurement (Duet benchmarking, arXiv 2001.05811);
+  noisy configuration search picks bad winners (TUNA, arXiv 2503.01801, EuroSys '25); structured tools give more
+  consistent agent behaviour than bash alone (arXiv 2608.11386), though bash-only can be cheaper (arXiv 2609.20804).
+- **`gm spend`** profiles a transcript: wall time per activity, and tokens attributed to what caused them (new input to
+  the previous results, cached input to each result's size times the later steps that re-sent it). Across the five
+  PERF sessions: benchmark runs 70% of wall time, model 14%; reading files caused 36% of re-sent context, mostly whole
+  dumps of the check's own scripts. Charted in the owner's private dashboard.
+- **Not changed:** proxies or IP rotation to reset free limits, requested again by the owner and declined: it evades the
+  provider's per-user limits.

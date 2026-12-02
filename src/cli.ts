@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process"
+import { readdirSync, readFileSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { parseArgs, promisify } from "node:util"
 import { openBudget } from "./budget/index.ts"
 import { doctor } from "./doctor.ts"
@@ -10,6 +12,7 @@ import { solve, type FreeFirst } from "./god/solve.ts"
 import { applyPatch, cleanup, runRound } from "./god/runner.ts"
 import { checkChecker, checkerTable } from "./god/checker.ts"
 import { formatTrial, runTrial } from "./god/trial.ts"
+import { analyse, spendTable } from "./god/spend.ts"
 import { openRunLog } from "./runlog.ts"
 import { install, uninstall, writeTimerUnits } from "./install.ts"
 import { chooseDefault } from "./plugin/policy.ts"
@@ -39,6 +42,8 @@ const HELP = `gm <command>
                              test the check on known patches before paying for a model round
   trial --tasks FILE.json --model provider/id [--repeats N] [--label TEXT] [--allow-shell] [--research on] [--effort low|high|max] [--no-sandbox]
                              one fixed-model round per task and repeat; no escalation, no patches
+  spend <run-dir|agent.jsonl>... [--json]
+                            where agents spent wall time and tokens, by activity
   runs                      recent runs
   explain <id>              why a run did what it did, and what it cost
   accept <id> --reason R    record your verdict; verification passing is not acceptance
@@ -55,7 +60,7 @@ const { values, positionals } = parseArgs({
     good: { type: "string" }, bad: { type: "string", multiple: true },
     "checker-good": { type: "string" }, "checker-bad": { type: "string", multiple: true },
     tasks: { type: "string" }, effort: { type: "string" }, repeats: { type: "string" }, label: { type: "string" },
-    reason: { type: "string" }, limit: { type: "string" }, opencode: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" },
+    json: { type: "boolean" }, reason: { type: "string" }, limit: { type: "string" }, opencode: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" },
   },
 })
 const [command, ...rest] = positionals
@@ -98,6 +103,16 @@ async function main() {
     const result = await update({ apply: values.apply ?? false, log: (line) => console.error(line), ...(values.to ? { version: values.to } : {}) })
     print(result)
     process.exitCode = result.failed.length ? 1 : 0
+    return
+  }
+  if (command === "spend") {
+    if (!rest.length) throw new Error("spend needs a run folder or an agent .jsonl transcript")
+    const files = rest.flatMap((path) => statSync(path).isDirectory()
+      ? readdirSync(path).filter((f) => /^agent-\d+\.jsonl$/.test(f)).map((f) => join(path, f))
+      : [path])
+    const report = files.map((file) => ({ file, ...analyse(readFileSync(file, "utf8")) }))
+    if (values.json) return void print(report)
+    for (const r of report) console.log([`== ${r.file}`, ...spendTable(r), ""].join("\n"))
     return
   }
   if (command === "runs" || command === "explain" || command === "accept" || command === "reject") {

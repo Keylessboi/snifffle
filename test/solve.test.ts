@@ -106,7 +106,7 @@ test("free-first fails on a free coder, then starts paid at level 1 from that pa
   ])
 })
 
-test("a free limit or error moves sideways once, then to paid, without raising the level", async () => {
+test("a free limit or error moves sideways, then to paid, without raising the level", async () => {
   const models: string[] = []
   const caps: (string | undefined)[] = []
   let verdicts = 0
@@ -133,6 +133,52 @@ test("a free limit or error moves sideways once, then to paid, without raising t
   assert.deepEqual(result.rounds.map((r) => r.decision.level), [2, 2, 1])
   assert.deepEqual(caps, [undefined, undefined, "1"], "free rounds are never charged against task caps")
   assert.equal(verdicts, 1, "the budget is consulted only for the paid round")
+})
+
+test("every qualified free model is tried before paid, and limited free rounds do not use up rounds", async () => {
+  const freeC: ModelRef = { providerID: "opencode-go", id: "free-c" }
+  const models: string[] = []
+  const agent: Launcher = async (command, args, opts) => {
+    if (command === "sh") return launch(command, args, opts)
+    const model = args[args.indexOf("--model") + 1]!
+    models.push(model)
+    if (model.startsWith("opencode/")) return { code: 1, timedOut: false, stdout: "", stderr: "Free usage limit reached" }
+    writeFileSync(join(opts.cwd, "a.txt"), model === "opencode-go/free-c" ? "wrong\n" : "1\n")
+    return { code: 0, timedOut: false, stdout: "", stderr: "" }
+  }
+  const result = await solve(options(agent, { maxRounds: 2, freeFirst: { pick: () => freeA, fallbacks: () => [freeA, freeB, freeC] } }))
+  assert.deepEqual(models, ["opencode/free-a", "opencode/free-b", "opencode-go/free-c", "opencode-go/m#low"])
+  assert.equal(result.stopped, "verified", "two limited free rounds did not consume the two real rounds")
+})
+
+test("a timed-out agent is a real attempt: the model is not blamed and the run goes on", async () => {
+  const failures: string[] = []
+  const models: string[] = []
+  const agent: Launcher = async (command, args, opts) => {
+    if (command === "sh") return launch(command, args, opts)
+    const model = args[args.indexOf("--model") + 1]!
+    models.push(model)
+    if (model === "opencode/free-a") return { code: null, timedOut: true, stdout: "", stderr: "" }
+    writeFileSync(join(opts.cwd, "a.txt"), "1\n")
+    return { code: 0, timedOut: false, stdout: "", stderr: "" }
+  }
+  const result = await solve(options(agent, {
+    maxRounds: 3, freeFirst: { pick: () => freeA, fallbacks: () => [freeA, freeB], recordFailure: (m) => failures.push(modelKey(m)) },
+  }))
+  assert.deepEqual(failures, [], "a timeout says nothing about the model")
+  assert.deepEqual(models, ["opencode/free-a", "opencode-go/m#low"], "it moves to the paid retry like any failed attempt")
+  assert.equal(result.stopped, "verified")
+  // A paid agent that times out is retried too, instead of stopping as "all agents errored".
+  let calls = 0
+  const slow: Launcher = async (command, args, opts) => {
+    if (command === "sh") return launch(command, args, opts)
+    if (++calls === 1) return { code: null, timedOut: true, stdout: "", stderr: "" }
+    writeFileSync(join(opts.cwd, "a.txt"), "1\n")
+    return { code: 0, timedOut: false, stdout: "", stderr: "" }
+  }
+  const paid = await solve(options(slow, { maxRounds: 3 }))
+  assert.equal(paid.stopped, "verified")
+  assert.equal(paid.rounds.length, 2)
 })
 
 test("free-first is ignored without a verify command", async () => {
@@ -215,4 +261,34 @@ test("a validated checker lets solve proceed with its normal round", async () =>
   }))
   assert.equal(result.stopped, "verified")
   assert.equal(seen.length, 1, "the checker itself starts no model round")
+})
+
+test("a failed round's lessons reach the next round through a read-only handover", async () => {
+  const prompts: string[] = []
+  const handoverPrompts: string[] = []
+  let worker = 0
+  const agent: Launcher = async (command, args, opts) => {
+    if (command === "sh") return launch(command, args, opts)
+    const prompt = args.at(-1)!
+    if (args.includes("gm-researcher")) {
+      handoverPrompts.push(prompt)
+      return { code: 0, timedOut: false, stderr: "", stdout: JSON.stringify({ type: "text", part: { id: "t", text: "1. Measured: writing 'wrong' fails the check." } }) + "\n" }
+    }
+    prompts.push(prompt)
+    writeFileSync(join(opts.cwd, "a.txt"), ++worker === 1 ? "wrong\n" : "1\n")
+    const tool = { type: "tool", part: { type: "tool", tool: "shell", state: { input: { command: "echo wrong > a.txt" }, output: "done" } } }
+    return { code: 0, timedOut: false, stderr: "", stdout: JSON.stringify(tool) + "\n" }
+  }
+  // The handover is paid here (no free model), and its cost counts against the task cap like any round.
+  const result = await solve(options(agent, { maxRounds: 3, taskCapPercent: 5 }))
+  assert.equal(result.stopped, "verified")
+  assert.equal(handoverPrompts.length, 1, "one handover, after the one failed round")
+  assert.match(handoverPrompts[0]!, /echo wrong > a\.txt/, "the summarizer sees the failed attempt's tool calls")
+  assert.match(handoverPrompts[0]!, /research it with several kinds of source/)
+  assert.doesNotMatch(prompts[0]!, /<handover>/)
+  assert.match(prompts[1]!, /<handover>\n1\. Measured: writing 'wrong' fails the check\.\n<\/handover>/)
+  worker = 0
+  const off = await solve(options(agent, { maxRounds: 3, taskCapPercent: 5, carry: false }))
+  assert.equal(off.stopped, "verified")
+  assert.equal(handoverPrompts.length, 1, "carry: false skips the handover")
 })

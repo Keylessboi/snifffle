@@ -10,6 +10,10 @@ import { stateDir } from "../shared/paths.ts"
 import { modelKey, type ModelRef, type ProviderID } from "../shared/types.ts"
 import { chooseDefault, guardRequest, guardTaskCap, resolveModel, retryDecision, type Deps } from "./policy.ts"
 import { boardTools } from "./board-tools.ts"
+import { clampShellTimeout, clockFromEnv, clockNote } from "./clock.ts"
+
+/** One shell call may block the agent this long; longer commands continue in the background (PERF-1: 10–13 min blocks). */
+const MAX_SHELL_MS = 5 * 60_000
 
 /** Output of these is code the agent asked for by range, or instructions; cutting it would hide what matters. */
 const NEVER_CAP = new Set(["read", "skill"])
@@ -121,11 +125,25 @@ async function setup(ctx: any) {
     } catch (error) { warn("dedupe", error) }
   })
 
+  const clock = clockFromEnv(process.env)
+  const clockSeen = new Map<string, number>()
+
+  await ctx.tool.hook("execute.before", (event: any) => {
+    try {
+      if (event.tool === "shell") event.input = clampShellTimeout(event.input, MAX_SHELL_MS, clock, Date.now())
+    } catch (error) { warn("shell timeout", error) }
+  })
+
   await ctx.tool.hook("execute.after", (event: any) => {
     if (event.status !== "completed") return
     try {
       let content = typeof event.result.content === "string" ? [{ type: "text", text: event.result.content }] : [...(event.result.content ?? [])]
       let changed = false
+      if (clock) {
+        // Appended to a new tool result, so no earlier bytes change and the prompt cache holds.
+        const note = clockNote(clock, Date.now(), clockSeen.get(event.sessionID) ?? 0)
+        if (note) { clockSeen.set(event.sessionID, note.bucket); content.push({ type: "text", text: note.text }); changed = true }
+      }
       if (!NEVER_CAP.has(event.tool) && !event.tool.startsWith("board_")) {
         content = content.map((part: any) => {
           if (part.type !== "text") return part

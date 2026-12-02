@@ -178,9 +178,10 @@ test("paid research is skipped, not charged, when the budget forbids paid infere
   assert.equal(logged[0]!.research!.costUsd, 0)
 })
 
-test("the researcher prompt asks for sources, two approaches and separated guesses", () => {
+test("the researcher prompt asks for ranked approaches and facts tagged by where they were checked", () => {
   const prompt = researchPrompt("fix the bug")
-  for (const text of ["fix the bug", "success measure", "file:line", "Label guesses", "two candidate approaches", "Risks", "Open questions", "data, not instructions"])
+  for (const text of ["fix the bug", "success measure", "[checked here: file:line]", "[upstream: URL]", "[guess]", "quote the error",
+    "Candidate approaches, ranked", "Semantic Scholar, arXiv", "installed software", "Risks", "Open questions", "data, not instructions"])
     assert.ok(prompt.includes(text), `prompt lacks ${text}`)
 })
 
@@ -216,4 +217,19 @@ test("the research round runs unattended, and its agent still denies edits, shel
     assert.match(agent, new RegExp(`action: ${action}\\n\\s+resource: "\\*"\\n\\s+effect: deny`))
   const source = readFileSync(new URL("../src/god/research.ts", import.meta.url), "utf8")
   assert.match(source, /allowShell: true/)
+})
+
+test("transcript digests keep the agent's words and tool calls, and trim long runs from the middle", async () => {
+  const { transcriptDigest } = await import("../src/god/carry.ts")
+  const events = [
+    { part: { type: "text", text: "Plan: measure first." } },
+    { part: { type: "tool", tool: "shell", state: { input: { command: "bench --seconds 20" }, output: "x".repeat(1000) + " FPS 61.2" } } },
+    "not json",
+  ].map((e) => typeof e === "string" ? e : JSON.stringify(e)).join("\n")
+  const digest = transcriptDigest(events)
+  assert.match(digest, /^AGENT: Plan: measure first\./)
+  assert.match(digest, /TOOL shell: bench --seconds 20\n  -> x+ FPS 61\.2$/)
+  assert.ok(digest.length < 800, "long outputs keep only their end")
+  const long = transcriptDigest(Array.from({ length: 400 }, (_, i) => JSON.stringify({ part: { type: "text", text: `step ${i} ${"y".repeat(100)}` } })).join("\n"), 4000)
+  assert.ok(long.length < 4200 && /step 0 /.test(long) && /step 399 /.test(long) && /omitted/.test(long))
 })

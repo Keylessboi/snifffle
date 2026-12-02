@@ -8,6 +8,7 @@ import type { Config } from "../shared/config.ts"
 import { modelKey, type Level, type ModelRef } from "../shared/types.ts"
 import { taskHash, type RoundLog, type RunLog } from "../runlog.ts"
 import { checkChecker, checkerTable, type CheckerPatches } from "./checker.ts"
+import { carryPrompt, readDigest } from "./carry.ts"
 import { runResearch, type ResearchReport } from "./research.ts"
 import { applyPatch, checkerCrashed, cleanup, runRound, type Launcher, type RoundResult } from "./runner.ts"
 
@@ -59,6 +60,8 @@ export interface SolveOptions {
   checkerBad?: string[]
   /** One read-only research round before the first build round; "only" stops after it. Off unless the caller asks. */
   research?: boolean | "only"
+  /** After a failed round, summarise it (with arXiv lookups) for the next round. On unless false. */
+  carry?: boolean
   /** Written to the run log, for grouped benchmark runs. */
   label?: string | null
   allowBinary?: boolean
@@ -68,6 +71,11 @@ export interface SolveOptions {
   storeTaskText?: boolean
   harnessVersion?: string
 }
+
+/** Bounds the free models tried after the first one errors, so a broken catalog cannot loop. */
+export const MAX_FREE_FALLBACKS = 5
+/** The handover between rounds is a short read-only job. */
+export const HANDOVER_TIMEOUT_MS = 20 * 60_000
 
 /** The paid model's monthly allowance in USD, so one percent of it is one dollar. */
 const ALLOWANCE_USD = 100
@@ -134,7 +142,9 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
   let roundModel = options.model
   let roundPaid = options.paid
   let viaFreeFirst = false
-  let freeFallbackUsed = false
+  let freeFallbacks = 0
+  /** Rounds that never reached a model; they do not count against maxRounds. */
+  let unusedRounds = 0
   let failuresAtLevel = 0
   const freeTried = new Set<string>()
 
@@ -209,7 +219,37 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
     decision = { ...decision, reasons: [...decision.reasons, `free-first: ${modelKey(firstFree)}`] }
   }
 
-  while (rounds.length < options.maxRounds) {
+  let handover: string | undefined
+  /** A read-only agent summarises the failed round and looks up its problems on arXiv for the next one. */
+  const writeHandover = async (result: RoundResult) => {
+    const digests = result.agents
+      .map((a) => ({ actor: a.actor, digest: readDigest(join(result.runDir, `${a.actor}.jsonl`)), verifyOutput: a.verifyOutput }))
+      .filter((d) => d.digest)
+    if (!digests.length) return
+    const free = safely(() => options.freeFirst?.pick() ?? null, null)
+    const model = free ?? options.model
+    const paid = !free && options.paid
+    if (paid) {
+      const verdict = await budget.verdict().catch(() => null)
+      if (!verdict?.allowPaid) { log("  handover: skipped (budget)"); return }
+    }
+    try {
+      const report = await runResearch({
+        repo: options.repo, task: options.task, prompt: carryPrompt(options.task, digests, handover), model, paid,
+        ...(free ? {} : { effort: "low" }), timeoutMs: Math.min(HANDOVER_TIMEOUT_MS, config.god.agentTimeoutMinutes * 60_000),
+        launcher: options.launcher, costOf: (m, tokens) => budget.costOf(m, tokens),
+        sandbox: options.sandbox, sandboxReadOnly: options.sandboxReadOnly, inputs: options.inputs,
+        fixedMounts: options.fixedMounts, gpu: options.gpu,
+        onLedger: (entries) => { for (const e of entries) budget.record?.(e.sessionID, e.model, e.tokens, e.atMs, e.requestId) },
+      })
+      cost += report.costUsd
+      modelsUsed.add(report.model)
+      if (report.brief) { handover = report.brief; log(`  handover: ${report.model}, ${report.briefChars} chars, saved to ${report.briefPath}`) }
+      else log(`  handover: none (${report.reason})`)
+    } catch (error) { log(`  handover: failed (${String(error instanceof Error ? error.message : error).slice(0, 200)})`) }
+  }
+
+  while (rounds.length - unusedRounds < options.maxRounds) {
     if (roundPaid) {
       const verdict = await budget.verdict()
       if (!verdict.allowPaid) { stopped = `budget: ${verdict.reason}`; break }
@@ -241,6 +281,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       allowShell: options.allowShell, timeoutMs: config.god.agentTimeoutMinutes * 60_000,
       ...(effort ? { effort } : {}), ...(feedback ? { feedback } : {}),
       ...(researchBrief ? { researchBrief } : {}),
+      ...(handover ? { handover } : {}),
       ...(options.launcher ? { launcher: options.launcher } : {}),
       ...(options.inputs ? { inputs: options.inputs } : {}),
       ...(options.fixedMounts ? { fixedMounts: options.fixedMounts } : {}),
@@ -282,16 +323,19 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       break
     }
     // A run that never reached the model says nothing about task difficulty: stop, do not escalate.
-    if (result.agents.every((a) => !a.patch && a.errors.length)) {
+    // A timed-out agent did work, so it counts as a real attempt, never as an error.
+    if (result.agents.every((a) => !a.patch && a.errors.length && !a.timedOut)) {
       const rateLimited = result.agents.some((a) => isRateLimit({ message: a.errors.join(" ") }))
       if (viaFreeFirst) {
         safely(() => { options.freeFirst?.recordFailure?.(roundModel, rateLimited ? "rate-limit" : "error") }, undefined)
-        // Free limits and crashes are not evidence about difficulty. Try one fallback, then go paid.
-        const alternate = !freeFallbackUsed
+        // Free limits and crashes are not evidence about difficulty, and such a round does not use up one of
+        // the task's rounds. Every remaining qualified free model is tried before the paid model.
+        unusedRounds++
+        const alternate = freeFallbacks < MAX_FREE_FALLBACKS
           ? safely(() => options.freeFirst?.fallbacks() ?? [], []).find((m) => !freeTried.has(modelKey(m)))
           : undefined
         if (alternate) {
-          freeFallbackUsed = true
+          freeFallbacks++
           useFree(alternate)
           decision = { ...decision, reasons: [...decision.reasons, `free fallback: ${modelKey(alternate)}`] }
         } else {
@@ -306,6 +350,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
     // Keep paid-for work: the next round continues from this attempt. A rejected patch is never reused.
     if (failed.patch && !failed.rejected) seed = join(result.runDir, `${failed.actor}.patch`)
     feedback = failed.verifyOutput || `(the verify command "${options.verify}" failed without printing anything)`
+    if (options.carry !== false && rounds.length - unusedRounds < options.maxRounds) await writeHandover(result)
     if (viaFreeFirst) {
       // A real free failure starts the paid phase at level 1, from the free attempt's patch.
       usePaid(1, ["free model failed verification; paid retry"])
