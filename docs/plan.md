@@ -83,6 +83,14 @@ Commands (`node src/cli.ts …`): `run`/`solve`, `models`, `budget`, `status`, `
 ## 13. First long task: shrink and speed up a large free game
 Requested by the owner as an end-to-end test of the harness: port a large free game to run well on this Chromebook (with Android in mind), under a deliberately tight disk budget by **streaming the download piece by piece, optimizing, and continuing**, with efficient formats and hardware-specific speedups, screenshots, and automated end-to-end testing by DeepSeek. Rules: measure the untouched game where feasible, change one thing at a time, profile before porting code to Rust, agents may not edit the acceptance checks, keep licenses and credits. Results are documented under `ports/`. One game shows capability, not a general ranking.
 
+**Status (2026-12-01).** Done: streamed data shrink (3.4 → 2.0 GB, -9% memory, same FPS), DeepSeek-written E2E test and
+FPS benchmark, engine CI builds (no FPS gain: GPU and driver bound, EXP-011), shadows-off performance mode (+22–27%).
+**To do**, in order: (1) open-ended optimization run on 0 A.D.: research, then profile CPU vs GPU per frame, then change
+engine code, shaders or data where the profile points; goal well over +10% FPS, with a visually similar mode and a
+performance mode reported separately; guardrails are screenshot similarity, replay determinism and the E2E test.
+(2) Port memory-heavy engine code to Rust only where profiling justifies it. (3) Android APK for the Chromebook (x86_64,
+ARC) with a DeepSeek E2E test of it. (4) Write-up with screenshots, credits and licenses under `ports/`.
+
 ## 14. Sources and uncertainties
 - https://opencode.ai/docs/go/ , https://opencode.ai/docs/zen/ , and the live catalogs
 - https://github.com/yuzhenmao/DeLM , https://github.com/samuelfaj/distill
