@@ -1,0 +1,15 @@
+// Where agents look things up. Every address here answered an unattended fetch on 2026-12-02. Left out because they
+// refused one: Microsoft Research, the ACM Digital Library, IEEE Xplore, Phoronix, Intel's developer site, the
+// Real-Time Rendering sites and Reddit; Google Scholar is left out because it blocks automated use with CAPTCHAs.
+// The owner asked for many kinds of source; arXiv is one among them.
+export const RESEARCH_SOURCES = [
+  "Research sources: use several kinds, and open a source before relying on it. Say whether a paper is a preprint and whether its evidence comes from its own authors' product.",
+  "- Web search: https://html.duckduckgo.com/html/?q=QUERY or https://www.bing.com/search?format=rss&q=QUERY; add site:DOMAIN to search one of the sites below.",
+  "- Paper indexes: OpenAlex https://api.openalex.org/works?search=QUERY&per-page=10, Hugging Face https://huggingface.co/api/papers/search?q=QUERY, OpenReview (ICLR, NeurIPS, ICML) https://api2.openreview.net/notes/search?term=QUERY&limit=10, arXiv https://export.arxiv.org/api/query?search_query=all:WORD+AND+all:WORD&max_results=10, DBLP https://dblp.org/search/publ/api?q=QUERY&format=json, Crossref https://api.crossref.org/works?query=QUERY&rows=10, Semantic Scholar https://api.semanticscholar.org/graph/v1/paper/search?query=QUERY&fields=title,year,abstract (often rate-limited), ACL Anthology https://aclanthology.org/, USENIX proceedings https://www.usenix.org/publications/proceedings.",
+  "- AI and industry labs: Google Research (its publication list at research.google/pubs is drawn by a script and cannot be searched unattended; https://research.google/sitemap_main.xml lists every publication page, so filter its URLs by keyword, then open the pages; also research.google/blog), deepmind.google/research, anthropic.com/research and anthropic.com/engineering, openai.com/research, ai.meta.com/research, research.nvidia.com/publications, machinelearning.apple.com/research, amazon.science/publications, research.ibm.com/publications, allenai.org/papers, huggingface.co/blog, qwenlm.github.io/blog, mistral.ai/news.",
+  "- University groups: bair.berkeley.edu/blog, crfm.stanford.edu, blog.ml.cmu.edu.",
+  "- Systems, Linux and GPUs: lwn.net, brendangregg.com, docs.mesa3d.org and Mesa's issue tracker https://gitlab.freedesktop.org/api/v4/projects/mesa%2Fmesa/issues?search=QUERY, registry.khronos.org (OpenGL and Vulkan specifications), gpuopen.com/learn, developer.nvidia.com/blog and developer.nvidia.com/gpugems.",
+  "- Graphics and games: jcgt.org (Journal of Computer Graphics Techniques), diglib.eg.org (Eurographics), gdcvault.com, and the forum or issue tracker of the game or engine involved.",
+  "- Developer discussion: Stack Overflow https://api.stackexchange.com/2.3/search/advanced?q=QUERY&site=stackoverflow, Hacker News https://hn.algolia.com/api/v1/search?query=QUERY, lobste.rs/search?q=QUERY, GitHub https://api.github.com/search/repositories?q=QUERY and issues https://api.github.com/search/issues?q=QUERY.",
+  "- The official documentation, source code and issue tracker of the software involved.",
+].join("\n")

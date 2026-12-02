@@ -323,3 +323,40 @@ test("a model that becomes unavailable mid-task hands its live session to the ne
   assert.deepEqual(result.rounds[0]!.result.agents[0]!.models, ["opencode/free-a", "opencode-go/m#low"])
   assert.deepEqual(result.rounds[0]!.result.agents[0]!.errors, [], "the handed-over error does not mark the agent as failed")
 })
+
+test("relay details: byte offsets, the agent's own session, and no relay on stderr text alone", async () => {
+  const { modelUnavailable, sessionOf } = await import("../src/god/runner.ts")
+  assert.equal(sessionOf('{"sessionID":"ses_main1"}\n{"sessionID":"ses_child2"}'), "ses_main1")
+  assert.equal(modelUnavailable('{"type":"provider.free-limit","status":429}'), true)
+  assert.equal(modelUnavailable("AssertionError: expected 3 got 4"), false)
+  const calls: string[] = []
+  // A crash whose stderr mentions a rate limit is not a reason to switch models.
+  const crash: Launcher = async (command, args, opts) => {
+    if (command === "sh") return launch(command, args, opts)
+    calls.push(args[args.indexOf("--model") + 1]!)
+    return { code: 1, timedOut: false, stdout: "", stderr: "test server said: 429 rate limit" }
+  }
+  await solve(options(crash, { maxRounds: 1, freeFirst: { pick: () => freeA, fallbacks: () => [freeA, freeB] } }))
+  assert.equal(calls.filter((m) => m === "opencode/free-a").length, 1)
+  // Non-ASCII output before a limit must not hide the limit's error event from the relay.
+  const models: string[] = []
+  const unicode: Launcher = async (command, args, opts) => {
+    if (command === "sh") return launch(command, args, opts)
+    const model = args[args.indexOf("--model") + 1]!
+    models.push(model)
+    const text = JSON.stringify({ type: "text", sessionID: "ses_u1", part: { type: "text", text: "Résumé — naïve ✓ ".repeat(50) } })
+    if (model === "opencode/free-a") {
+      const error = JSON.stringify({ type: "error", sessionID: "ses_u1", error: { message: "Free usage limit reached", status: 429 } })
+      return { code: 1, timedOut: false, stderr: "", stdout: `${text}\n${error}\n` }
+    }
+    if (model === "opencode/free-b") {
+      const error = JSON.stringify({ type: "error", sessionID: "ses_u1", error: { message: "Too many requests", status: 429 } })
+      return { code: 1, timedOut: false, stderr: "", stdout: `${text}\n${error}\n` }
+    }
+    writeFileSync(join(opts.cwd, "a.txt"), "1\n")
+    return { code: 0, timedOut: false, stderr: "", stdout: `${text}\n` }
+  }
+  const result = await solve(options(unicode, { maxRounds: 1, freeFirst: { pick: () => freeA, fallbacks: () => [freeA, freeB] } }))
+  assert.deepEqual(models, ["opencode/free-a", "opencode/free-b", "opencode-go/m#low"])
+  assert.equal(result.stopped, "verified")
+})

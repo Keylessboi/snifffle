@@ -36,9 +36,8 @@ Understand the relevant code before changing it. Make the smallest change that f
 Verify with the project's own tests where you are permitted to run them, and say plainly what you could not verify.
 Never weaken, skip or delete a test to make it pass.
 Whenever something fails and you have to revise your approach, however small the problem, research it before trying
-again: official documentation, the relevant source code, issue trackers, engineering write-ups and papers (search
-https://html.duckduckgo.com/html/?q=QUERY; for papers also https://api.semanticscholar.org/graph/v1/paper/search?query=QUERY&fields=title,year,abstract
-and https://export.arxiv.org/api/query?search_query=all:WORD+AND+all:WORD&max_results=10). Open a source before
+again, in several kinds of source from the research sources listed in your task prompt (documentation, source code,
+issue trackers, lab and university research pages, paper indexes, developer discussion). Open a source before
 relying on it, and note in one line what you found, or that nothing relevant came up.
 Long jobs (builds, test suites, benchmarks): start them in the background (set the shell tool's `background`
 option, or a long command moves there by itself) and keep working while they run. Your own thinking runs on a remote

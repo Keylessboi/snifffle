@@ -2,6 +2,7 @@
 // what its predecessor had already ruled out (PERF-1 audit). Research on agent memory finds short procedural
 // lessons transfer better than raw trajectories (arXiv 2604.27003), so the next round gets a summary, not a log.
 import { readFileSync } from "node:fs"
+import { RESEARCH_SOURCES } from "./sources.ts"
 
 /** Upper bound of the transcript text a summarizer reads. */
 export const DIGEST_CHARS = 40_000
@@ -52,8 +53,10 @@ export function carryPrompt(task: string, digests: { actor: string; digest: stri
     "Answer in this order, and nothing else, in under 6000 characters:",
     "1. Measured facts: every result the attempt measured, with numbers and how it was measured (repeats, noise). Mark single unrepeated measurements as such.",
     "2. Problems that forced the attempt to revise or abandon work (errors, wrong assumptions, wasted time, tools that failed, things it never finished), each with its cause where the transcript shows it.",
-    "3. For each problem in 2, research it with several kinds of source: official documentation, source code, issue trackers, engineering write-ups and papers (Semantic Scholar https://api.semanticscholar.org/graph/v1/paper/search?query=QUERY&fields=title,year,abstract, arXiv https://export.arxiv.org/api/query?search_query=all:WORD+AND+all:WORD&max_results=10, or a web search). Give the most useful source's link and one-line finding, or say nothing relevant was found. Open a source before citing it.",
+    "3. For each problem in 2, research it in several kinds of source from the list below (AI lab research pages, conference papers, paper indexes, documentation, source code, issue trackers). Give the most useful source's link and one-line finding, or say nothing relevant was found.",
     "4. Facts about the environment the attempt established (paths, tools, limits, what is readable), so the next attempt need not rediscover them.",
     "5. Why the attempt failed the check.",
+    "",
+    RESEARCH_SOURCES,
   ].join("\n")
 }

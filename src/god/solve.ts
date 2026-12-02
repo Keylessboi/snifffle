@@ -167,11 +167,14 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
    * qualified free model, then the paid model within the budget and the task cap. The agent keeps its history and
    * working directory, so switching between free and paid needs no new round.
    */
-  const relay: Relay = async (failed) => {
+  const relayRecorded = new Set<string>()
+  const relayRound = { agents: 1, started: Date.now() }
+  const relay: Relay = async (failed, reason) => {
     const key = failed.replace(/#.*$/, "")
-    if (key !== modelKey(options.model)) {
+    if (key !== modelKey(options.model) && !relayRecorded.has(key)) {
       const [providerID, ...id] = key.split("/")
-      safely(() => { options.freeFirst?.recordFailure?.({ providerID: providerID as ModelRef["providerID"], id: id.join("/") }, "rate-limit") }, undefined)
+      relayRecorded.add(key)
+      safely(() => { options.freeFirst?.recordFailure?.({ providerID: providerID as ModelRef["providerID"], id: id.join("/") }, isRateLimit({ message: reason }) ? "rate-limit" : "error") }, undefined)
     }
     freeTried.add(key)
     const free = safely(() => options.freeFirst?.fallbacks() ?? [], []).find((m) => !freeTried.has(modelKey(m)))
@@ -183,14 +186,15 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
     if (key === modelKey(options.model) || !options.paid) return null
     const verdict = await budget.verdict().catch(() => null)
     if (!verdict?.allowPaid) { log(`  relay: ${failed} unavailable; no free model left and paid use is not allowed (${verdict?.reason ?? "budget check failed"})`); return null }
-    // Paid work that follows free work starts at level 1, as a paid round after a free one does.
-    const left = capUsd(1) - cost
+    // Paid work that follows free work starts at level 1, as a paid round after a free one does. Parallel agents
+    // cannot see each other's spending, so each gets an equal share, counted from the round's start.
+    const left = (capUsd(1) - cost) / Math.max(1, relayRound.agents)
     if (!(left > 0)) { log(`  relay: ${failed} unavailable; no free model left and the task cap is spent`); return null }
     const effort = options.effort ?? effortFor(1)
     log(`  relay: ${failed} unavailable; no free model left, the session continues on ${modelKey(options.model)} (paid)`)
     return {
       model: options.model, ...(effort && options.efforts.includes(effort) ? { effort } : {}),
-      env: { GODMODE_TASK_CAP_USD: String(left), GODMODE_TASK_SINCE: String(Date.now()) },
+      env: { GODMODE_TASK_CAP_USD: String(left), GODMODE_TASK_SINCE: String(relayRound.started) },
     }
   }
   /** Prices each agent from its own ledger, which names the model of every request, so relayed runs are charged right. */
@@ -233,7 +237,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
           ? `research: ${report.model}, ${report.briefChars} char brief saved to ${report.briefPath}`
           : `research: no usable brief (${report.reason}); continuing without it`)
         // The relay already recorded a limit it handed over; do not count the same failure twice.
-        if (!report.brief && firstFree && !freeTried.has(modelKey(firstFree)))
+        if (!report.brief && firstFree && !relayRecorded.has(modelKey(firstFree)))
           safely(() => { options.freeFirst?.recordFailure?.(firstFree, report.rateLimited ? "rate-limit" : "error") }, undefined)
       } catch (error) {
         const reason = String(error instanceof Error ? error.message : error).slice(0, 300)
@@ -314,6 +318,8 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
     modelsUsed.add(modelKey(roundModel))
 
     const roundStarted = Date.now()
+    relayRound.agents = agents
+    relayRound.started = roundStarted
     const result = await runRound({
       repo: options.repo, task: options.task, agents, model: roundModel, verify: options.verify,
       allowShell: options.allowShell, timeoutMs: config.god.agentTimeoutMinutes * 60_000,
@@ -366,7 +372,8 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
     if (result.agents.every((a) => !a.patch && a.errors.length && !a.timedOut)) {
       const rateLimited = result.agents.some((a) => isRateLimit({ message: a.errors.join(" ") }))
       if (viaFreeFirst) {
-        safely(() => { options.freeFirst?.recordFailure?.(roundModel, rateLimited ? "rate-limit" : "error") }, undefined)
+        if (!relayRecorded.has(modelKey(roundModel)))
+          safely(() => { options.freeFirst?.recordFailure?.(roundModel, rateLimited ? "rate-limit" : "error") }, undefined)
         // Free limits and crashes are not evidence about difficulty, and such a round does not use up one of
         // the task's rounds. Every remaining qualified free model is tried before the paid model.
         unusedRounds++
