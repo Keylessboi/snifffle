@@ -130,3 +130,15 @@ DeepSeek V4.1 Flash on OpenCode Go ($100/month allowance); the provider meter ag
 - **Lead error**: the first attempt timed out on every CI build (2.25 h, no model cost). The CI builds look for game
   data beside the binary (`../data`), not in `/usr/share/games/0ad`, and the lead skipped a short start-up test before
   the long run. A 10-second smoke run now comes first.
+
+## EXP-008b result and generation 1 (2026-12-02)
+- **Result (suite v2, visible tests)**: 70/70 runs pass (100%), both repeats 35/35. $0.257 in total ($0.0037 per run),
+  median 8 steps and 38 s per run (longest 108 s). Against v1 on the same tasks and model: 63% → 100%, and cost per run
+  -33%. Showing the agent the tests, so it can run them, was worth more than any harness change measured so far.
+- **Ceiling**: the dev split is saturated, so it cannot show a pass-rate gain. Research-first and high effort can only
+  add cost on it. **Decision**: EXP-009 and EXP-010 are not run on this suite (no model spend); they move to a harder
+  suite (to build: multi-file tasks with stated specifications, where the baseline passes 30–70%).
+- **Harness lesson for real tasks**: when a task has tests or can have them, put them where the agent can run them;
+  when it has none, have the agent write them first. Grading still uses a copy the agent cannot change.
+- **Lead error**: the overnight queue never started EXP-009: its wait loop looked for the baseline by a name that also
+  appeared in the loop's own command line, so it waited on itself. No cost; noticed in the morning.
