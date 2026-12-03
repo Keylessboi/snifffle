@@ -264,3 +264,69 @@ Flash, under $0.01 in total).
   dumps of the check's own scripts. Charted in the owner's private dashboard.
 - **Not changed:** proxies or IP rotation to reset free limits, requested again by the owner and declined: it evades the
   provider's per-user limits.
+
+## PERF-3 Open-ended optimization, run 3 (2026-12-02, 19:03Z – 2026-12-03, 00:05Z; harness af11549)
+- **Setup.** As PERF-2, with the HARNESS-2 changes and a 90-minute agent limit. Started while the free DeepSeek model
+  was still limited (owner: "dont wait for the free limit to reset").
+- **Research:** no brief; the free model answered with a free-limit error.
+- **Round 1 (free):** never reached a model (free limit), so it did not count against the round limit.
+- **Round 2 (paid, low effort):** saved a terrain shader mod that skips fragments in fully unexplored terrain. Check: SSIM 0.974
+  (similar mode), FPS −0.0% (rounds +2.4%, −2.3%). FAIL.
+- **Handover 1** (seaglass-alpha-free, 12 011 characters): best measured safe combination was postproc, PCF shadows
+  and GPU skinning off at +4.8% (single A/B, not the check); noted that DeepSeek cannot view screenshots and that
+  concurrent background runs had skewed its numbers.
+- **Round 3 (paid, low):** the same shader idea. Check: SSIM 0.968 (performance mode), FPS −0.6% (−2.5%, +1.3%). FAIL.
+- **Round 4 (paid, high effort):** shader changes to terrain and shadows, plus notes. Check: SSIM 0.985 (similar),
+  FPS −0.9% (−2.8%, +1.0%). FAIL. Stopped at the round limit.
+- **Every paid agent ran to the 90-minute limit**, and each kept its best result in the working directory (the clock
+  notes worked: PERF-2's agent had saved nothing).
+- **Cost** (from transcript token counts at Go prices): rounds 2–4 $0.090, $0.123 and $0.235, total about $0.45. The
+  handovers ran on a free model.
+- **Confound:** `gm rotate` probes (free models, network-bound) ran during rounds 2–3 and may have added CPU noise.
+- **Where the time went** (`gm spend`, after the fix below): idle sleeps waiting on background benchmarks took 31%, 83%
+  and 54% of rounds 2–4. Across all eight PERF sessions: benchmarks 43% of wall time, waiting on them 28%, model 15%;
+  reading files caused 44% of re-sent context, mostly repeated dumps of the check's own scripts.
+- **Reading.** Shader-level savings on this GPU (virgl, OpenGL 4.3 forwarded to the host) are within the check's ±3%
+  round-to-round noise. The handover's settings-only result (+4.8%) is the strongest lead so far and goes to the next
+  run as a hypothesis to confirm with the check, not as a finding.
+
+## HARNESS-3 Free/paid relay, benchmark queue, and fixes from PERF-3 (2026-12-02/03)
+- **Relay inside a round.** When an agent's model stops answering (free limit, rate limit, overload, 5xx, judged from the
+  run's own error events, never stderr) and at least two minutes remain, the same session continues on the next model:
+  the next free model not yet tried, else paid DeepSeek at low effort within the task's remaining cap, split across the
+  round's agents. The session's conversation and working directory carry over (`opencode run --session`), with the
+  message "the previous model became unavailable, another model is taking over". Before this, a free limit cost the
+  whole round. A Haiku 5.5 review found seven defects (cap not split across agents, byte vs character offsets in the
+  log, failures recorded twice, every failure recorded as a rate limit, hops without a profile left unpriced, a
+  decision taken from stderr, the last session id taken instead of the first); all fixed and covered by tests (163).
+  Not yet seen live: no model was limited at the time of the live checks.
+- **Research sources.** Every worker, research and handover prompt carries one list of 40+ sources that answered an
+  unattended fetch on 2026-12-02: web search, paper indexes (OpenAlex, Hugging Face, OpenReview, arXiv, DBLP, Crossref,
+  Semantic Scholar, ACL Anthology, USENIX), AI and industry lab pages (Google Research via its sitemap, DeepMind,
+  Anthropic, OpenAI, Meta, NVIDIA, Apple, Amazon, IBM, AI2), university groups, systems and GPU sources (LWN, Mesa docs
+  and issues, Khronos, GPUOpen), graphics venues (JCGT, Eurographics, GDC Vault), and developer discussion (Stack
+  Overflow, Hacker News, lobste.rs, GitHub). Left out because they refused unattended fetches or use CAPTCHAs:
+  Microsoft Research, ACM DL, IEEE Xplore, Phoronix, Intel, Real-Time Rendering, Reddit, Google Scholar.
+- **Use of waiting time.** The worker prompt says to start long jobs in the background and, while they run, do
+  low-CPU work (research, reading, planning, review), never a second CPU-heavy job. Basis: asynchronous function
+  calling overlaps model and tool time (AsyncLM, arXiv 2412.07017; arXiv 2605.15077, 2410.21620); speculative tool use
+  hides tool latency (PASTE, arXiv 2603.18897; TomasuLLM, arXiv 2609.38201). PERF-3 shows the prompt alone did not
+  work: the agents slept (`sleep 240; cat log`) for up to 83% of a round.
+- **Benchmark queue.** `bench.py` takes an exclusive lock: a run started while another is going waits (up to 45 min)
+  and says so; `results.json` records the wait and the load average before and after. The task file tells agents.
+  Tested with a held lock; not yet in a full run.
+- **`gm spend` waiting category.** A sleep of 10 s or more, or a loop that sleeps between checks, counts as waiting on
+  a job; it had been counted as reading files (`sleep 240; cat log` starts with `sleep`, then `cat`).
+- **Caches stay out of patches.** A live one-line fix was rejected because importing the module left
+  `__pycache__/*.pyc`, a binary file, in the patch. Python bytecode and tool caches are now excluded when changes are
+  collected.
+- **Free variant of the primary model first.** While free DeepSeek cooled down, seaglass-alpha-free took the worker
+  slot and the rotation's stickiness kept it there afterwards, even against `--model`. Free-first now prefers the
+  model named with `--model`, else the primary model's free variant, whenever it is usable, so free and paid rounds
+  run the same model. Live: the same task then ran on free DeepSeek and passed.
+- **Read, not adopted: compaction to a short context** (NVIDIA, "You don't need long context", arXiv 2611.05306,
+  preprint). Recapping and restarting at 12–16K tokens kept frontier models within −4 to +6 points at 2–9× lower
+  modelled cost, but a smaller open model fell from 53% to 3.6% on SWE-bench. For DeepSeek via Go, cached input is
+  1/50 of fresh input, so re-sent history was about 25% of PERF-2's paid session cost: the saving is small and the
+  accuracy risk real. The handover between rounds is this idea at round boundaries, and the 6 000-character output cap
+  with spill files matches its excerpt reads. Candidate experiment arm (about 32K) on a harder suite only.
