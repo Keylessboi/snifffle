@@ -379,3 +379,23 @@ Flash, under $0.01 in total).
   0.997; and +0.4% (−1.1, +0.9, −0.1, +4.3, −2.0), SSIM 0.980. Mean over three no-op checks −1.2% (−5.2, +1.1, +0.4):
   no measurable cost for loading a mod; the first −5.2% came from one −13% round. The untouched game stays the
   comparison arm. A no-op check moves by about ±3 points, so a +10% pass sits about three of those above zero.
+
+## SKILLS-0 Team mode and third-party skill sets: tooling and smoke tests (2026-12-03)
+- **Built.** `solve --team N` lets each agent lead N `gm-helper` subagents (research, reading, short commands, drafts
+  under /tmp; no benchmarks, git or edits to the lead's directory, enforced by agent permissions). Experiment arms can
+  add `--skills DIR`, `--plugin NAME@X.Y.Z|DIR`, `--profile-file`, `--profile-home` and `--agent`. Extras are added
+  after the profile's unsandboxed setup step, so third-party code first runs inside the sandbox; npm plugins must be
+  pinned to an exact version. The sandbox always sets `DO_NOT_TRACK` and oh-my-openagent's telemetry opt-outs
+  (its telemetry is on by default). Each agent's OpenCode log is now kept in the run folder.
+- **Superpowers** (MIT, commit 22f0b46, loaded as a local OpenCode V2 plugin): works. On one dev task (free DeepSeek)
+  the agent loaded its brainstorming, test-driven-development and verification-before-completion skills unprompted
+  and passed, in 19 steps and 414 s (the suite-v2 baseline median is 8 steps and 38 s). One run; no conclusion.
+- **oh-my-openagent** (npm `oh-my-opencode@5.1.92`, Sustainable Use License: non-commercial use only, so nothing of
+  it goes into this Apache-2.0 repository): installs and loads under OpenCode 2.4.3 but registers no agents
+  (`Agent not found` for both `sisyphus` and its display name). Its documentation calls the OpenCode edition legacy;
+  the project has moved to its own `omo` harness. Not pursued: benchmarking it would mean another harness, not a
+  skill set inside ours.
+- **Suite ceiling.** The dev split is saturated (EXP-008b: 70/70), so skill sets need a harder suite before any
+  comparison. Literature: SkillsBench (arXiv 2602.12670) reports +16.2 points from curated skills and none from
+  self-generated ones; SWE-Skills-Bench (arXiv 2603.15401) finds limited, domain-dependent gains on real software
+  tasks and losses of up to 17 points from mismatched skills.
