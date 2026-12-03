@@ -55,5 +55,5 @@ export function isIdleWait(command: string): boolean {
 export function idleNote(command: string, elapsedMs: number, idleTotalMs: number): string | null {
   if (elapsedMs < 60_000 || !isIdleWait(command)) return null
   const s = Math.round(elapsedMs / 1000), total = Math.round(idleTotalMs / 60_000)
-  return `[harness] This call only waited (${s} s; about ${total} min of waiting so far). Your thinking runs on a remote server and costs this machine nothing, so do not sleep while a job runs: research the next problem, read code, or prepare the next candidate, then read the job's output file when you next need it.`
+  return `[harness] This call only waited (${s} s; about ${total} min of waiting so far). Your thinking runs on a remote server and costs this machine nothing. If something useful is pending (an open question to research, code to read, the next candidate or a test to write), do it while the job runs and read its output file when you next need it. If nothing is pending, waiting is fine; prefer one long wait over many short checks.`
 }
