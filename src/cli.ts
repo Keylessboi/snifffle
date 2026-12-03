@@ -36,7 +36,7 @@ const HELP = `gm <command>
                  [--rounds N] [--model provider/id] [--keep] [--task-cap PERCENT] [--no-free-first]
                   [--no-research | --research only]  (a read-only brief precedes the first build round)
                  [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--mount SRC:DST]... [--gpu] [--seed PATCH] [--allow-binary] [--no-sandbox] [--store-task]
-                 [--checker-good PATCH] [--checker-bad PATCH]...   (alias: run)
+                 [--checker-good PATCH] [--checker-bad PATCH]... [--team N]   (alias: run)
   verify --repo DIR --seed PATCH --verify CMD [--verify-ro PATH]... [--input DIR]... [--apply]
                             check a saved patch again without calling any model
   check-checker --repo DIR --verify CMD --good PATCH [--bad PATCH]...
@@ -57,7 +57,7 @@ const { values, positionals } = parseArgs({
   options: {
     repo: { type: "string" }, verify: { type: "string" }, apply: { type: "boolean" }, "allow-shell": { type: "boolean" },
     level: { type: "string" }, rounds: { type: "string" }, model: { type: "string" }, keep: { type: "boolean" },
-    "task-cap": { type: "string" }, "no-free-first": { type: "boolean" }, research: { type: "string" }, "no-research": { type: "boolean" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, gpu: { type: "boolean" }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
+    "task-cap": { type: "string" }, team: { type: "string" }, "no-free-first": { type: "boolean" }, research: { type: "string" }, "no-research": { type: "boolean" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, gpu: { type: "boolean" }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
     good: { type: "string" }, bad: { type: "string", multiple: true },
     "checker-good": { type: "string" }, "checker-bad": { type: "string", multiple: true },
     tasks: { type: "string" }, effort: { type: "string" }, repeats: { type: "string" }, label: { type: "string" },
@@ -257,6 +257,8 @@ async function main() {
         throw new Error("The sandbox needs bubblewrap and pasta (apt install bubblewrap passt). Install them, or pass --no-sandbox to run model-written commands with your full user access.")
       const taskCap = values["task-cap"] === undefined ? undefined : Number(values["task-cap"])
       if (taskCap !== undefined && !(taskCap > 0 && taskCap <= 100)) throw new Error("--task-cap is a percent of the monthly allowance, above 0")
+      const team = values.team === undefined ? 0 : Number(values.team)
+      if (!(Number.isInteger(team) && team >= 0 && team <= 5)) throw new Error("--team is how many helpers each agent may start, 0 to 5")
       const runs = openRunLog()
       const harnessVersion = await promisify(execFile)("git", ["-C", import.meta.dirname, "rev-parse", "--short", "HEAD"]).then((r) => r.stdout.trim(), () => "uncommitted")
       const result = await solve({
@@ -265,6 +267,7 @@ async function main() {
         inputs: values.input ?? [], fixedMounts: (values.mount ?? []).map((m) => parseMount(m)), gpu: values.gpu ?? false, allowBinary: values["allow-binary"] ?? false, recordRun: (run) => runs.save(run),
         storeTaskText: values["store-task"] ?? false, harnessVersion,
         ...(taskCap !== undefined ? { taskCapPercent: taskCap } : {}),
+        ...(team ? { team } : {}),
         repo: values.repo ?? process.cwd(), task, verify: values.verify ?? null, model, config, budget,
         paid: !free, ...(freeFirst ? { freeFirst } : {}), research,
         // The efforts DeepSeek V4.1 Flash lists in both live catalogs; other models get no variant.

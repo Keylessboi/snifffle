@@ -67,6 +67,8 @@ export interface SolveOptions {
   allowBinary?: boolean
   /** Overrides the per-level task cap, in percent of the monthly allowance. */
   taskCapPercent?: number
+  /** Lead-and-helpers mode: how many helpers each agent may start. */
+  team?: number
   recordRun?: (run: RunLog) => void
   storeTaskText?: boolean
   harnessVersion?: string
@@ -326,6 +328,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       ...(effort ? { effort } : {}), ...(feedback ? { feedback } : {}),
       ...(researchBrief ? { researchBrief } : {}),
       ...(handover ? { handover } : {}),
+      ...(options.team ? { team: options.team } : {}),
       relay,
       ...(options.launcher ? { launcher: options.launcher } : {}),
       ...(options.inputs ? { inputs: options.inputs } : {}),
