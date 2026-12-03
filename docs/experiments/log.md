@@ -334,3 +334,26 @@ Flash, under $0.01 in total).
   1/50 of fresh input, so re-sent history was about 25% of PERF-2's paid session cost: the saving is small and the
   accuracy risk real. The handover between rounds is this idea at round boundaries, and the 6 000-character output cap
   with spill files matches its excerpt reads. Candidate experiment arm (about 32K) on a harder suite only.
+
+## PERF-4 Open-ended optimization, run 4 (2026-12-03, 09:47–13:42Z; harness ccb65ef)
+- **Setup.** As PERF-3, plus the HARNESS-3 changes (free/paid relay, benchmark queue, idle-wait note, primary model's free
+  variant first). Same task, check (`perfcheck.py`) and 90-minute agent limit; three rounds.
+- **Research** (free DeepSeek V4.1 Flash): 10 254-character brief.
+- **Round 1 (free DeepSeek):** similar mode, SSIM 0.973, FPS +9.5% (rounds +2.9%, +16.5%). FAIL (one round under +3%).
+- **Round 2 (paid, low effort):** simpler tree, bush and rock materials without specular, a lighter bloom shader and
+  setting overrides. Similar mode, SSIM 0.978, FPS +9.7% (+13.2%, +6.2%). FAIL by 0.3 points. The agent's own run of
+  the same check had scored +13.7% (+19.5%, +8.1%), SSIM 0.976, PASS.
+- **Round 3 (paid, low):** the agent ran `pkill -f` on its own background benchmarks; OpenCode exited with SIGTERM
+  (143) about two seconds later, after 5.9 minutes. Likely self-inflicted; not confirmed (the profile logs were already
+  cleaned up). Its inherited patch scored performance mode, SSIM 0.957, FPS +6.6%. FAIL.
+- **Re-checks of the round-2 patch** (no model, `gm verify`, run back to back on an idle machine): performance
+  SSIM 0.959 +4.2%; performance SSIM 0.959 +2.6%; similar SSIM 0.972 +12.0% PASS. Across five runs of the check on the
+  same patch: FPS +2.6% to +13.7% (mean +8.4%), SSIM 0.959 to 0.978, two passes out of five.
+- **Reading.** The patch sits near both thresholds, and the check itself is the bottleneck: one check's FPS spread is
+  ±5 points and its SSIM moves across the 0.97 line between runs of an identical patch, so a single check cannot tell a
+  +8% patch from a +12% one. Before the next run the check needs more measurement rounds (or a median of several)
+  and a reference frame that does not vary from run to run.
+- **Cost** (transcript tokens at Go prices): research and round 1 free; rounds 2–3 about $0.145 and $0.044, total about
+  $0.19 (PERF-3: $0.45). The relay never fired (no model was limited).
+- **Where the time went** (`gm spend`): round 1 waited on jobs 39% of its time even with the idle note; round 2 spent 77%
+  running benchmarks. Making each measurement cheaper is the larger lever.
