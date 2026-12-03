@@ -374,5 +374,8 @@ Flash, under $0.01 in total).
 - **Reading.** Both runs agree: the patch is a real but sub-threshold result (about +8% FPS, SSIM about 0.963), and its
   earlier passes were noise. Run A's first two rounds and the no-op's third round still show slow drift or outliers
   of 10+ points within one check, and the no-op's mean of −5% hints that loading any overlay mod costs a few percent,
-  which the untouched-game arm does not pay. Next: measure that cost directly (untouched vs no-op, several checks)
-  and, if real, use the no-op mod as the comparison arm.
+  which the untouched-game arm does not pay.
+- **Follow-up: is there a mod cost?** Two more no-op checks: FPS +1.1% (rounds +1.9, +2.4, +3.8, +2.4, −4.6), SSIM
+  0.997; and +0.4% (−1.1, +0.9, −0.1, +4.3, −2.0), SSIM 0.980. Mean over three no-op checks −1.2% (−5.2, +1.1, +0.4):
+  no measurable cost for loading a mod; the first −5.2% came from one −13% round. The untouched game stays the
+  comparison arm. A no-op check moves by about ±3 points, so a +10% pass sits about three of those above zero.
