@@ -74,6 +74,17 @@ test("inputs stay out of the patch, and binary additions are not accepted", asyn
   assert.equal(binary.winner, null)
 })
 
+test("bytecode caches from running the code stay out of the patch", async () => {
+  const result = await round({ verify: "grep -qx changed a.txt" }, (dir) => {
+    writeFileSync(join(dir, "a.txt"), "changed\n")
+    mkdirSync(join(dir, "__pycache__")); writeFileSync(join(dir, "__pycache__", "calc.cpython-313.pyc"), Buffer.from([0xcb, 0x0d, 0, 0, 0]))
+    mkdirSync(join(dir, "pkg", "__pycache__"), { recursive: true }); writeFileSync(join(dir, "pkg", "__pycache__", "m.pyc"), Buffer.from([0, 1]))
+  })
+  assert.deepEqual(result.agents[0]!.files, ["a.txt"])
+  assert.equal(result.agents[0]!.rejected, null)
+  assert.equal(result.agents[0]!.verified, true)
+})
+
 async function inside(kind: "agent" | "verify", tree: string, script: string) {
   const [command, args] = sandboxCommand({ worktree: tree, kind }, "sh", ["-c", script], { ...process.env, OPENCODE_GO_API_KEY: "secret-key", GH_TOKEN: "secret-token" })
   return launch(command, args, { cwd: tree, env: process.env, timeoutMs: 60_000 })

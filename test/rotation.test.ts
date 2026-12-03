@@ -351,3 +351,12 @@ test("pick returns null with no providers, before any refresh, and after close",
   assert.equal(h.picked("utility"), null)
   assert.deepEqual(h.keys("utility"), [])
 })
+
+test("the primary model's free variant goes first when it is usable, else the list is unchanged", async () => {
+  const { preferFirst } = await import("../src/rotation/select.ts")
+  const a = { providerID: "opencode" as const, id: "seaglass-alpha-free" }
+  const d = { providerID: "opencode" as const, id: "deepseek-v4.1-flash-free" }
+  assert.deepEqual(preferFirst([a, d], d), [d, a])
+  assert.deepEqual(preferFirst([a], d), [a], "a primary that is cooling down or unqualified is not added")
+  assert.deepEqual(preferFirst([a, d], undefined), [a, d])
+})

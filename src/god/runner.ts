@@ -201,6 +201,10 @@ function nestedGit(tree: string, dir = tree): string | null {
   return null
 }
 
+// Byproducts of running the code (Python's bytecode and tool caches) are not part of a solution; a correct fix that
+// imported a module would otherwise be rejected for its binary .pyc files.
+const CACHE_EXCLUDES = ["__pycache__/**", "*.pyc", ".pytest_cache/**", ".mypy_cache/**", ".ruff_cache/**"].map((p) => `:(exclude,glob)**/${p}`)
+
 export interface Collected { patch: string; files: string[]; binaryFiles: string[]; rejected: string | null }
 
 /**
@@ -213,7 +217,7 @@ export async function collectPatch(trustedGitDir: string, tree: string, base: st
   const at = [`--git-dir=${trustedGitDir}`, `--work-tree=${tree}`]
   const env = { GIT_INDEX_FILE: indexFile }
   await hostGit([...at, "read-tree", base], env)
-  await hostGit([...at, "add", "-A", "--", ".", `:(exclude)${INPUT_DIR}`], env)
+  await hostGit([...at, "add", "-A", "--", ".", `:(exclude)${INPUT_DIR}`, ...CACHE_EXCLUDES], env)
   const patch = await hostGit([...at, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", base], env)
   const names = async (filter: string) => (await hostGit([...at, "diff", "--cached", "--name-only", "-z", "--no-renames", filter, base], env)).split("\0").filter(Boolean)
   const files = await names("--diff-filter=ACDMRT")

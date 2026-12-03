@@ -1,4 +1,4 @@
-import type { Capability, CapabilityProfile, CatalogModel, PrivacyMode, Role } from "../shared/types.ts"
+import type { Capability, CapabilityProfile, CatalogModel, ModelRef, PrivacyMode, Role } from "../shared/types.ts"
 import { modelKey } from "../shared/types.ts"
 
 interface RoleSpec {
@@ -87,4 +87,15 @@ export function rank(role: Role, candidates: Candidate[], incumbentKey?: string)
       || (r.model.releaseDate > incumbent.model.releaseDate && r.quality >= incumbent.quality)))))
   const first = successor ?? incumbent
   return [first, ...ranked.filter((r) => r !== first)]
+}
+
+/**
+ * Moves the preferred model to the front when it is in the list (the list holds only models usable now: qualified,
+ * not cooling down). The free variant of the primary model goes first, so the free and paid sides of a task run the
+ * same model, and a rotation incumbent chosen while the primary was cooling down does not keep it away for good.
+ */
+export function preferFirst(list: ModelRef[], preferred: ModelRef | undefined): ModelRef[] {
+  const key = preferred && modelKey(preferred)
+  const hit = list.find((m) => modelKey(m) === key)
+  return hit ? [hit, ...list.filter((m) => m !== hit)] : list
 }

@@ -17,6 +17,7 @@ import { openRunLog } from "./runlog.ts"
 import { install, uninstall, writeTimerUnits } from "./install.ts"
 import { chooseDefault } from "./plugin/policy.ts"
 import { openRotation } from "./rotation/index.ts"
+import { preferFirst } from "./rotation/select.ts"
 import { assess } from "./router/index.ts"
 import { loadConfig } from "./shared/config.ts"
 import { modelKey, type Level, type ModelRef, type ProviderID } from "./shared/types.ts"
@@ -238,11 +239,16 @@ async function main() {
       const free = rotation.isFree(model)
       // A qualified free coder serves research, and (with a check) the first build round too.
       const freeProviders = (["opencode", "opencode-go"] as ProviderID[]).filter((p) => connected.has(p))
+      // A free model named with --model, else the free variant of the primary model, goes first when usable.
+      const preferredFree: ModelRef = free ? model : config.primaryFallback
       const freeFirst: FreeFirst | undefined = values["no-free-first"] || !connected.has("opencode-go")
         ? undefined
         : {
-            pick: () => rotation.pick("worker", freeProviders),
-            fallbacks: () => rotation.fallbacks("worker", freeProviders),
+            pick: () => {
+              const preferred = preferFirst(rotation.fallbacks("worker", freeProviders), preferredFree)[0]
+              return preferred && modelKey(preferred) === modelKey(preferredFree) ? preferred : rotation.pick("worker", freeProviders)
+            },
+            fallbacks: () => preferFirst(rotation.fallbacks("worker", freeProviders), preferredFree),
             recordFailure: (ref, kind) => rotation.recordOutcome(ref, { ok: false, kind }),
           }
       // Anything that executes model-written code is sandboxed unless the user says otherwise.
