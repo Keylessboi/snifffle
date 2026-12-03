@@ -26,6 +26,10 @@ export interface ProfileExtras {
   plugins?: string[]
   /** Files copied into the profile's OpenCode config folder by name (a plugin's own settings). */
   files?: string[]
+  /** Folders whose entries are copied into the agent's home folder (a plugin that reads ~/.name). */
+  home?: string[]
+  /** OpenCode agent to run instead of gm-worker, such as a plugin's own orchestrator. */
+  agent?: string
 }
 
 const PINNED = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*@\d+\.\d+\.\d+$/i
@@ -37,11 +41,14 @@ export function checkExtras(extras: ProfileExtras): void {
     if (!existsSync(dir) || !readdirSync(dir, { withFileTypes: true }).some((e) => e.isDirectory() && existsSync(join(dir, e.name, "SKILL.md"))))
       throw new Error(`${dir} has no skill folders (each needs a SKILL.md)`)
   for (const file of extras.files ?? []) if (!existsSync(file)) throw new Error(`profile file ${file} not found`)
+  for (const dir of extras.home ?? []) if (!existsSync(dir)) throw new Error(`home folder ${dir} not found`)
 }
 
 /** Adds an experiment's skills, plugins and settings files to a built profile. */
-export function addExtras(configDir: string, extras: ProfileExtras): void {
+export function addExtras(configDir: string, extras: ProfileExtras, homeDir?: string): void {
   checkExtras(extras)
+  if (homeDir) for (const dir of extras.home ?? []) for (const entry of readdirSync(dir))
+    cpSync(resolve(dir, entry), join(homeDir, entry), { recursive: true, dereference: true })
   const opencode = join(configDir, "opencode")
   for (const dir of extras.skills ?? []) for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isDirectory() || !existsSync(join(dir, entry.name, "SKILL.md"))) continue
@@ -130,7 +137,7 @@ export function allowReadOnlyDirs(agentMarkdown: string, dirs: string[]): string
 export async function createProfile(root: string, state: string, opencodeBin = "opencode", readOnlyDirs: string[] = [], extras: ProfileExtras = {}): Promise<AgentProfile> {
   try {
     const profile = await build(root, state, opencodeBin)
-    addExtras(join(root, "config"), extras)
+    addExtras(join(root, "config"), extras, join(root, "home"))
     const agents = join(root, "config", "opencode", "agents")
     if (readOnlyDirs.length && existsSync(agents)) for (const name of readdirSync(agents)) {
       const path = join(agents, name)

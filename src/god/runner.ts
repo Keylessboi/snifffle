@@ -1,8 +1,9 @@
 import { execFile, spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { appendFileSync, closeSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { promisify } from "node:util"
+import { homedir } from "node:os"
 import { isRateLimit } from "../plugin/policy.ts"
 import { RESEARCH_SOURCES } from "./sources.ts"
 import { forceRemove } from "../shared/fs.ts"
@@ -315,6 +316,17 @@ export function workerPrompt(task: string, actor: string, peers: number, feedbac
   return lines.join("\n")
 }
 
+/** An experiment's home-folder extras, copied into the profile and shown at the same names under HOME (a plugin may write its own state there). */
+function homeMounts(profileRoot: string): Mount[] {
+  const dir = join(profileRoot, "home")
+  return existsSync(dir) ? readdirSync(dir).map((entry) => ({ source: join(dir, entry), target: join(homedir(), entry) })) : []
+}
+
+function keepOpencodeLog(profileRoot: string, target: string): void {
+  const logs = join(profileRoot, "data", "opencode", "log")
+  try { if (existsSync(logs)) cpSync(logs, target, { recursive: true }) } catch { /* a missing log must not fail the round */ }
+}
+
 export const TEAM_AGENT = "gm-helper"
 /** The lead-and-helpers arm of the team experiment. Helpers share the machine, so timing stays with the lead. */
 export function teamNote(helpers: number): string {
@@ -368,7 +380,7 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
   const runs = await Promise.all(trees.map(async ({ actor, worktree, mounts }): Promise<AgentRun> => {
     const prompt = workerPrompt(options.task, actor, count, options.feedback, inputs.map((i) => i.name), Boolean(options.seedPatch), options.researchBrief, options.handover, options.team ?? 0)
     const argsFor = (modelArg: string, session: string | null, message: string) => [
-      "run", "--standalone", "--format", "json", "--agent", options.agent ?? "gm-worker", "--model", modelArg, "--title", `godmode ${actor}`,
+      "run", "--standalone", "--format", "json", "--agent", options.agent ?? options.extras?.agent ?? "gm-worker", "--model", modelArg, "--title", `godmode ${actor}`,
       ...(session ? ["--session", session] : []), ...(options.allowShell ? ["--auto"] : []), message,
     ]
     const env: NodeJS.ProcessEnv = { ...scrubEnv(process.env), OPENCODE_DISABLE_AUTOUPDATE: "1" }
@@ -405,7 +417,7 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
           ? sandboxCommand({
               worktree, kind: "agent", readOnly: options.sandboxReadOnly ?? [], inputs: mounts, mounts: options.fixedMounts ?? [], gpu: options.gpu ?? false,
               underlay: [{ source: profile.state, target: stateDir() }],
-              writable: [profile.root, ...(count > 1 ? [boardDir] : [])],
+              writable: [profile.root, ...homeMounts(profile.root), ...(count > 1 ? [boardDir] : [])],
             }, bin, args, env)
           : [bin, args]
         const before = statSync(logFile).size
@@ -434,7 +446,11 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
     } finally {
       if (profile) {
         // The profile holds a copy of the access token, so it goes even if accounting fails or the run is kept.
-        try { ledger = readAgentLedger(profile, started); options.onLedger?.(ledger) } finally { destroyProfile(profile) }
+        try { ledger = readAgentLedger(profile, started); options.onLedger?.(ledger) } finally {
+          // OpenCode's own log explains failures the JSON events do not (a plugin that failed to load, a killed process).
+          keepOpencodeLog(profile.root, join(runDir, `${actor}.opencode-log`))
+          destroyProfile(profile)
+        }
       }
     }
     // Without a sandbox profile there is no per-request ledger; each hop's tokens are priced by its own model instead.

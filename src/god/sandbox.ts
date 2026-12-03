@@ -109,6 +109,8 @@ export function sandboxCommand(spec: SandboxSpec, command: string, args: string[
   }
 
   bwrap.push("--chdir", spec.worktree, "--clearenv", "--setenv", "HOME", home)
+  // Third-party plugins may phone home; these are the opt-outs they document (DO_NOT_TRACK is the common one).
+  for (const [key, value] of [["DO_NOT_TRACK", "1"], ["OMO_DISABLE_TELEMETRY", "1"], ["OMO_SEND_ANONYMOUS_TELEMETRY", "0"]]) bwrap.push("--setenv", key!, value!)
   for (const [key, value] of Object.entries(env)) if (value !== undefined && SAFE_ENV.test(key)) bwrap.push("--setenv", key, value)
   // After --clearenv, so these are the only display settings the process sees.
   if (spec.gpu) bwrap.push("--setenv", "XDG_RUNTIME_DIR", GPU_RUNTIME, "--setenv", "WAYLAND_DISPLAY", "wayland-0")

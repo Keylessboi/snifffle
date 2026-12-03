@@ -49,3 +49,12 @@ test("an extra skill may not replace one of ours, and a folder without skills is
   assert.throws(() => addExtras(configDir(), { skills: [skillSet("ours")] }), /clashes/)
   assert.throws(() => checkExtras({ skills: [mkdtempSync(join(tmpdir(), "gm-empty-"))] }), /no skill folders/)
 })
+
+test("home extras are copied into the profile's home folder", () => {
+  const dir = configDir()
+  const home = mkdtempSync(join(tmpdir(), "gm-home-"))
+  const src = mkdtempSync(join(tmpdir(), "gm-homesrc-"))
+  mkdirSync(join(src, ".omo")); writeFileSync(join(src, ".omo", "omo.jsonc"), "{}")
+  addExtras(dir, { home: [src] }, home)
+  assert.ok(existsSync(join(home, ".omo", "omo.jsonc")))
+})

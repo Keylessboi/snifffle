@@ -37,13 +37,13 @@ const HELP = `gm <command>
                  [--rounds N] [--model provider/id] [--keep] [--task-cap PERCENT] [--no-free-first]
                   [--no-research | --research only]  (a read-only brief precedes the first build round)
                  [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--mount SRC:DST]... [--gpu] [--seed PATCH] [--allow-binary] [--no-sandbox] [--store-task]
-                 [--checker-good PATCH] [--checker-bad PATCH]... [--team N] [--skills DIR]... [--plugin NAME@X.Y.Z|DIR]... [--profile-file FILE]...   (alias: run)
+                 [--checker-good PATCH] [--checker-bad PATCH]... [--team N] [--skills DIR]... [--plugin NAME@X.Y.Z|DIR]... [--profile-file FILE]... [--profile-home DIR]... [--agent NAME]   (alias: run)
   verify --repo DIR --seed PATCH --verify CMD [--verify-ro PATH]... [--input DIR]... [--apply]
                             check a saved patch again without calling any model
   check-checker --repo DIR --verify CMD --good PATCH [--bad PATCH]...
                              test the check on known patches before paying for a model round
   trial --tasks FILE.json --model provider/id [--repeats N] [--label TEXT] [--allow-shell] [--research on] [--effort low|high|max] [--no-sandbox]
-                 [--team N] [--skills DIR]... [--plugin NAME@X.Y.Z|DIR]... [--profile-file FILE]...
+                 [--team N] [--skills DIR]... [--plugin NAME@X.Y.Z|DIR]... [--profile-file FILE]... [--profile-home DIR]... [--agent NAME]
                              one fixed-model round per task and repeat; no escalation, no patches
   spend <run-dir|agent.jsonl>... [--json]
                             where agents spent wall time and tokens, by activity
@@ -59,7 +59,7 @@ const { values, positionals } = parseArgs({
   options: {
     repo: { type: "string" }, verify: { type: "string" }, apply: { type: "boolean" }, "allow-shell": { type: "boolean" },
     level: { type: "string" }, rounds: { type: "string" }, model: { type: "string" }, keep: { type: "boolean" },
-    "task-cap": { type: "string" }, team: { type: "string" }, skills: { type: "string", multiple: true }, plugin: { type: "string", multiple: true }, "profile-file": { type: "string", multiple: true }, "no-free-first": { type: "boolean" }, research: { type: "string" }, "no-research": { type: "boolean" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, gpu: { type: "boolean" }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
+    "task-cap": { type: "string" }, team: { type: "string" }, skills: { type: "string", multiple: true }, plugin: { type: "string", multiple: true }, "profile-file": { type: "string", multiple: true }, "profile-home": { type: "string", multiple: true }, agent: { type: "string" }, "no-free-first": { type: "boolean" }, research: { type: "string" }, "no-research": { type: "boolean" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, gpu: { type: "boolean" }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
     good: { type: "string" }, bad: { type: "string", multiple: true },
     "checker-good": { type: "string" }, "checker-bad": { type: "string", multiple: true },
     tasks: { type: "string" }, effort: { type: "string" }, repeats: { type: "string" }, label: { type: "string" },
@@ -85,14 +85,16 @@ async function openCodeModels(): Promise<Set<string>> {
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2))
 
 /** An experiment arm's third-party additions; they need the sandbox, since a plugin's code runs in the agent. */
-function extrasFrom(values: { skills?: string[] | undefined; plugin?: string[] | undefined; "profile-file"?: string[] | undefined }, sandbox: boolean): ProfileExtras | undefined {
+function extrasFrom(values: { skills?: string[] | undefined; plugin?: string[] | undefined; "profile-file"?: string[] | undefined; "profile-home"?: string[] | undefined; agent?: string | undefined }, sandbox: boolean): ProfileExtras | undefined {
   const extras: ProfileExtras = {
     ...(values.skills?.length ? { skills: values.skills } : {}),
     ...(values.plugin?.length ? { plugins: values.plugin } : {}),
     ...(values["profile-file"]?.length ? { files: values["profile-file"] } : {}),
+    ...(values["profile-home"]?.length ? { home: values["profile-home"] } : {}),
+    ...(values.agent ? { agent: values.agent } : {}),
   }
   if (!Object.keys(extras).length) return undefined
-  if (!sandbox) throw new Error("--skills, --plugin and --profile-file need the sandbox")
+  if (!sandbox) throw new Error("--skills, --plugin, --profile-file and --profile-home need the sandbox")
   checkExtras(extras)
   return extras
 }
