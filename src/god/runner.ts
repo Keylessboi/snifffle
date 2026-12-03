@@ -8,7 +8,7 @@ import { RESEARCH_SOURCES } from "./sources.ts"
 import { forceRemove } from "../shared/fs.ts"
 import { stateDir } from "../shared/paths.ts"
 import { modelKey, type ModelRef } from "../shared/types.ts"
-import { createProfile, destroyProfile, readAgentLedger, reapProfiles, type AgentProfile, type LedgerEntry } from "./profile.ts"
+import { createProfile, destroyProfile, readAgentLedger, reapProfiles, type AgentProfile, type LedgerEntry, type ProfileExtras } from "./profile.ts"
 import { sandboxCommand, type Mount } from "./sandbox.ts"
 
 const exec = promisify(execFile)
@@ -132,6 +132,8 @@ export interface RoundOptions {
   handover?: string
   /** Helpers the lead may start (team experiment); 0 or absent for a solo agent. */
   team?: number
+  /** Third-party skills, plugins and settings for an experiment arm (sandboxed runs only). */
+  extras?: ProfileExtras
   /** Run agents and the verify command under bubblewrap. */
   sandbox?: boolean
   /** Extra read-only paths for agents and the verify command: toolchains and the like. */
@@ -389,7 +391,7 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
     try {
       if (options.sandbox) {
         const readOnlyDirs = [...(options.fixedMounts ?? []).map((m) => m.target), ...(options.sandboxReadOnly ?? []).map((p) => resolve(p))]
-        profile = await createProfile(join(runDir, `profile-${actor}`), join(runDir, `state-${actor}`), bin, readOnlyDirs)
+        profile = await createProfile(join(runDir, `profile-${actor}`), join(runDir, `state-${actor}`), bin, readOnlyDirs, options.extras ?? {})
         Object.assign(env, profile.env)
       }
       // The relay: when a model becomes unavailable mid-task (a free limit, a rate limit, an overloaded provider),

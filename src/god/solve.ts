@@ -1,4 +1,5 @@
 // The adaptive loop: route, check budget, run a round, verify, and escalate only on evidence.
+import type { ProfileExtras } from "./profile.ts"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import type { openBudget } from "../budget/index.ts"
@@ -69,6 +70,8 @@ export interface SolveOptions {
   taskCapPercent?: number
   /** Lead-and-helpers mode: how many helpers each agent may start. */
   team?: number
+  /** Third-party skills, plugins and settings for an experiment arm; needs the sandbox. */
+  extras?: ProfileExtras
   recordRun?: (run: RunLog) => void
   storeTaskText?: boolean
   harnessVersion?: string
@@ -329,6 +332,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       ...(researchBrief ? { researchBrief } : {}),
       ...(handover ? { handover } : {}),
       ...(options.team ? { team: options.team } : {}),
+      ...(options.extras ? { extras: options.extras } : {}),
       relay,
       ...(options.launcher ? { launcher: options.launcher } : {}),
       ...(options.inputs ? { inputs: options.inputs } : {}),

@@ -12,6 +12,7 @@ import { solve, type FreeFirst } from "./god/solve.ts"
 import { applyPatch, cleanup, runRound } from "./god/runner.ts"
 import { checkChecker, checkerTable } from "./god/checker.ts"
 import { formatTrial, runTrial } from "./god/trial.ts"
+import { checkExtras, type ProfileExtras } from "./god/profile.ts"
 import { analyse, spendTable } from "./god/spend.ts"
 import { openRunLog } from "./runlog.ts"
 import { install, uninstall, writeTimerUnits } from "./install.ts"
@@ -36,12 +37,13 @@ const HELP = `gm <command>
                  [--rounds N] [--model provider/id] [--keep] [--task-cap PERCENT] [--no-free-first]
                   [--no-research | --research only]  (a read-only brief precedes the first build round)
                  [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--mount SRC:DST]... [--gpu] [--seed PATCH] [--allow-binary] [--no-sandbox] [--store-task]
-                 [--checker-good PATCH] [--checker-bad PATCH]... [--team N]   (alias: run)
+                 [--checker-good PATCH] [--checker-bad PATCH]... [--team N] [--skills DIR]... [--plugin NAME@X.Y.Z]... [--profile-file FILE]...   (alias: run)
   verify --repo DIR --seed PATCH --verify CMD [--verify-ro PATH]... [--input DIR]... [--apply]
                             check a saved patch again without calling any model
   check-checker --repo DIR --verify CMD --good PATCH [--bad PATCH]...
                              test the check on known patches before paying for a model round
   trial --tasks FILE.json --model provider/id [--repeats N] [--label TEXT] [--allow-shell] [--research on] [--effort low|high|max] [--no-sandbox]
+                 [--team N] [--skills DIR]... [--plugin NAME@X.Y.Z]... [--profile-file FILE]...
                              one fixed-model round per task and repeat; no escalation, no patches
   spend <run-dir|agent.jsonl>... [--json]
                             where agents spent wall time and tokens, by activity
@@ -57,7 +59,7 @@ const { values, positionals } = parseArgs({
   options: {
     repo: { type: "string" }, verify: { type: "string" }, apply: { type: "boolean" }, "allow-shell": { type: "boolean" },
     level: { type: "string" }, rounds: { type: "string" }, model: { type: "string" }, keep: { type: "boolean" },
-    "task-cap": { type: "string" }, team: { type: "string" }, "no-free-first": { type: "boolean" }, research: { type: "string" }, "no-research": { type: "boolean" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, gpu: { type: "boolean" }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
+    "task-cap": { type: "string" }, team: { type: "string" }, skills: { type: "string", multiple: true }, plugin: { type: "string", multiple: true }, "profile-file": { type: "string", multiple: true }, "no-free-first": { type: "boolean" }, research: { type: "string" }, "no-research": { type: "boolean" }, "sandbox-ro": { type: "string", multiple: true }, "verify-ro": { type: "string", multiple: true }, input: { type: "string", multiple: true }, mount: { type: "string", multiple: true }, gpu: { type: "boolean" }, "allow-binary": { type: "boolean" }, seed: { type: "string" }, "no-sandbox": { type: "boolean" }, "store-task": { type: "boolean" },
     good: { type: "string" }, bad: { type: "string", multiple: true },
     "checker-good": { type: "string" }, "checker-bad": { type: "string", multiple: true },
     tasks: { type: "string" }, effort: { type: "string" }, repeats: { type: "string" }, label: { type: "string" },
@@ -81,6 +83,19 @@ async function openCodeModels(): Promise<Set<string>> {
 }
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2))
+
+/** An experiment arm's third-party additions; they need the sandbox, since a plugin's code runs in the agent. */
+function extrasFrom(values: { skills?: string[] | undefined; plugin?: string[] | undefined; "profile-file"?: string[] | undefined }, sandbox: boolean): ProfileExtras | undefined {
+  const extras: ProfileExtras = {
+    ...(values.skills?.length ? { skills: values.skills } : {}),
+    ...(values.plugin?.length ? { plugins: values.plugin } : {}),
+    ...(values["profile-file"]?.length ? { files: values["profile-file"] } : {}),
+  }
+  if (!Object.keys(extras).length) return undefined
+  if (!sandbox) throw new Error("--skills, --plugin and --profile-file need the sandbox")
+  checkExtras(extras)
+  return extras
+}
 
 async function main() {
   if (!command || values.help) return void console.log(HELP)
@@ -186,6 +201,8 @@ async function main() {
       const efforts = model.id.startsWith("deepseek-v4.1-flash") ? ["low", "high", "max"] : []
       if (values.effort && !efforts.includes(values.effort)) throw new Error(`--effort must be one of: ${efforts.join(", ") || "(this model has no effort variants)"}`)
       const harnessVersion = await promisify(execFile)("git", ["-C", import.meta.dirname, "rev-parse", "--short", "HEAD"]).then((r) => r.stdout.trim(), () => "uncommitted")
+      const trialTeam = values.team === undefined ? 0 : integer("team", values.team, 0, 0, 5)
+      const trialExtras = extrasFrom(values, sandbox)
       const runs = openRunLog()
       try {
         const result = await runTrial({
@@ -194,6 +211,8 @@ async function main() {
           config, budget, sandbox, harnessVersion, allowShell: values["allow-shell"] ?? false,
           efforts,
           research: values.research === "on",
+          ...(trialTeam ? { team: trialTeam } : {}),
+          ...(trialExtras ? { extras: trialExtras } : {}),
           ...(values.effort ? { effort: values.effort } : {}),
           recordRun: (run) => runs.save(run), log: (line) => console.error(line),
         })
@@ -259,6 +278,7 @@ async function main() {
       if (taskCap !== undefined && !(taskCap > 0 && taskCap <= 100)) throw new Error("--task-cap is a percent of the monthly allowance, above 0")
       const team = values.team === undefined ? 0 : Number(values.team)
       if (!(Number.isInteger(team) && team >= 0 && team <= 5)) throw new Error("--team is how many helpers each agent may start, 0 to 5")
+      const extras = extrasFrom(values, sandbox)
       const runs = openRunLog()
       const harnessVersion = await promisify(execFile)("git", ["-C", import.meta.dirname, "rev-parse", "--short", "HEAD"]).then((r) => r.stdout.trim(), () => "uncommitted")
       const result = await solve({
@@ -268,6 +288,7 @@ async function main() {
         storeTaskText: values["store-task"] ?? false, harnessVersion,
         ...(taskCap !== undefined ? { taskCapPercent: taskCap } : {}),
         ...(team ? { team } : {}),
+        ...(extras ? { extras } : {}),
         repo: values.repo ?? process.cwd(), task, verify: values.verify ?? null, model, config, budget,
         paid: !free, ...(freeFirst ? { freeFirst } : {}), research,
         // The efforts DeepSeek V4.1 Flash lists in both live catalogs; other models get no variant.

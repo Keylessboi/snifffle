@@ -1,9 +1,9 @@
 // A throwaway OpenCode profile for one agent. The agent never sees the owner's OpenCode data, server
 // password, session history or refresh token: only a copy of the sign-in's access token.
 import { execFile, execFileSync } from "node:child_process"
-import { chmodSync, existsSync, writeFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs"
+import { chmodSync, cpSync, existsSync, writeFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
@@ -11,6 +11,48 @@ import { install } from "../install.ts"
 import { forceRemove } from "../shared/fs.ts"
 import { stateDir } from "../shared/paths.ts"
 import type { ModelRef, ProviderID } from "../shared/types.ts"
+
+/**
+ * Third-party additions for an experiment arm. They are added only after the profile's unsandboxed setup step,
+ * so their code first runs inside the agent's sandbox.
+ */
+export interface ProfileExtras {
+  /** Folders whose subfolders each hold a SKILL.md; copied into the profile's skills. */
+  skills?: string[]
+  /** npm plugin specs pinned to an exact version, such as "name@1.2.3". */
+  plugins?: string[]
+  /** Files copied into the profile's OpenCode config folder by name (a plugin's own settings). */
+  files?: string[]
+}
+
+const PINNED = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*@\d+\.\d+\.\d+$/i
+export function checkExtras(extras: ProfileExtras): void {
+  for (const spec of extras.plugins ?? [])
+    if (!PINNED.test(spec)) throw new Error(`plugin "${spec}" must name an exact version, such as name@1.2.3`)
+  for (const dir of extras.skills ?? [])
+    if (!existsSync(dir) || !readdirSync(dir, { withFileTypes: true }).some((e) => e.isDirectory() && existsSync(join(dir, e.name, "SKILL.md"))))
+      throw new Error(`${dir} has no skill folders (each needs a SKILL.md)`)
+  for (const file of extras.files ?? []) if (!existsSync(file)) throw new Error(`profile file ${file} not found`)
+}
+
+/** Adds an experiment's skills, plugins and settings files to a built profile. */
+export function addExtras(configDir: string, extras: ProfileExtras): void {
+  checkExtras(extras)
+  const opencode = join(configDir, "opencode")
+  for (const dir of extras.skills ?? []) for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !existsSync(join(dir, entry.name, "SKILL.md"))) continue
+    const target = join(opencode, "skills", entry.name)
+    // Our own skills keep their names; an extra with the same name would silently replace one.
+    if (existsSync(target)) throw new Error(`extra skill "${entry.name}" clashes with an installed skill`)
+    cpSync(resolve(dir, entry.name), target, { recursive: true, dereference: true })
+  }
+  for (const file of extras.files ?? []) cpSync(resolve(file), join(opencode, basename(file)), { dereference: true })
+  if (extras.plugins?.length) {
+    const path = join(opencode, "opencode.jsonc")
+    const config = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>
+    writeFileSync(path, JSON.stringify({ ...config, plugin: extras.plugins }, null, 2))
+  }
+}
 
 export interface AgentProfile {
   root: string
@@ -73,9 +115,10 @@ export function allowReadOnlyDirs(agentMarkdown: string, dirs: string[]): string
 }
 
 /** `state` sits outside `root`, so the agent, which can write `root`, cannot swap it for a link. */
-export async function createProfile(root: string, state: string, opencodeBin = "opencode", readOnlyDirs: string[] = []): Promise<AgentProfile> {
+export async function createProfile(root: string, state: string, opencodeBin = "opencode", readOnlyDirs: string[] = [], extras: ProfileExtras = {}): Promise<AgentProfile> {
   try {
     const profile = await build(root, state, opencodeBin)
+    addExtras(join(root, "config"), extras)
     const agents = join(root, "config", "opencode", "agents")
     if (readOnlyDirs.length && existsSync(agents)) for (const name of readdirSync(agents)) {
       const path = join(agents, name)

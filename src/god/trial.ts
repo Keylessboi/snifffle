@@ -7,6 +7,7 @@ import type { Config } from "../shared/config.ts"
 import { type ModelRef } from "../shared/types.ts"
 import { parseMount, type Mount } from "./sandbox.ts"
 import { solve, type SolveOptions } from "./solve.ts"
+import { checkExtras, type ProfileExtras } from "./profile.ts"
 
 export interface TrialTask {
   repo: string
@@ -38,6 +39,10 @@ export interface TrialOptions {
   effort?: string
   /** Run a research round first, as an experiment arm. */
   research?: boolean
+  /** Lead-and-helpers mode, as an experiment arm. */
+  team?: number
+  /** Third-party skills, plugins and settings, as an experiment arm. */
+  extras?: ProfileExtras
   keep?: boolean
   harnessVersion?: string
   log?: (line: string) => void
@@ -136,6 +141,8 @@ export async function runTrial(options: TrialOptions): Promise<TrialResult> {
           ...(task.verifyRo?.length ? { verifyReadOnly: task.verifyRo } : {}),
           ...(task.mounts?.length ? { fixedMounts: task.mounts } : {}),
           ...(task.gpu ? { gpu: true } : {}),
+          ...(options.team ? { team: options.team } : {}),
+          ...(options.extras ? { extras: options.extras } : {}),
         })
         success = result.success
         stopped = result.stopped
