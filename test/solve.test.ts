@@ -115,7 +115,10 @@ test("a free limit relays the agent sideways, then to paid, inside one round", a
     const model = args[args.indexOf("--model") + 1]!
     models.push(model)
     caps.push(opts.env.GODMODE_TASK_CAP_USD)
-    if (model !== modelKey(paidModel) && !model.includes("#")) return { code: 1, timedOut: false, stdout: "", stderr: "Free usage limit reached" }
+    if (model !== modelKey(paidModel) && !model.includes("#")) {
+      const error = JSON.stringify({ type: "error", error: { type: "provider.free-limit", message: "Free usage limit reached", status: 429 } })
+      return { code: 1, timedOut: false, stdout: error + "\n", stderr: "" }
+    }
     writeFileSync(join(opts.cwd, "a.txt"), "1\n")
     return { code: 0, timedOut: false, stdout: "", stderr: "" }
   }
@@ -284,7 +287,7 @@ test("a failed round's lessons reach the next round through a read-only handover
   assert.equal(result.stopped, "verified")
   assert.equal(handoverPrompts.length, 1, "one handover, after the one failed round")
   assert.match(handoverPrompts[0]!, /echo wrong > a\.txt/, "the summarizer sees the failed attempt's tool calls")
-  assert.match(handoverPrompts[0]!, /research it with several kinds of source/)
+  assert.match(handoverPrompts[0]!, /research it in several kinds of source/)
   assert.doesNotMatch(prompts[0]!, /<handover>/)
   assert.match(prompts[1]!, /<handover>\n1\. Measured: writing 'wrong' fails the check\.\n<\/handover>/)
   worker = 0
