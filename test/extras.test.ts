@@ -20,6 +20,7 @@ function skillSet(...names: string[]) {
 
 test("plugins must be pinned to an exact version", () => {
   assert.throws(() => checkExtras({ plugins: ["oh-my-opencode"] }), /exact version/)
+  assert.throws(() => checkExtras({ plugins: [mkdtempSync(join(tmpdir(), "gm-noindex-"))] }), /index\.js/)
   assert.throws(() => checkExtras({ plugins: ["oh-my-opencode@latest"] }), /exact version/)
   assert.throws(() => checkExtras({ plugins: ["oh-my-opencode@^5.1.0"] }), /exact version/)
   checkExtras({ plugins: ["oh-my-opencode@5.1.92", "@scope/pkg@1.0.0"] })
@@ -29,13 +30,19 @@ test("extra skills are copied in, plugins land in the config, settings files are
   const dir = configDir()
   const settings = join(mkdtempSync(join(tmpdir(), "gm-file-")), "plugin-settings.json")
   writeFileSync(settings, "{}")
-  addExtras(dir, { skills: [skillSet("plan", "tdd")], plugins: ["x-plugin@1.2.3"], files: [settings] })
+  const local = mkdtempSync(join(tmpdir(), "gm-localplugin-"))
+  writeFileSync(join(local, "index.js"), "export default {}")
+  mkdirSync(join(local, ".git"))
+  addExtras(dir, { skills: [skillSet("plan", "tdd")], plugins: ["x-plugin@1.2.3", local], files: [settings] })
   assert.ok(existsSync(join(dir, "opencode", "skills", "plan", "SKILL.md")))
   assert.ok(existsSync(join(dir, "opencode", "skills", "tdd", "SKILL.md")))
   assert.ok(!existsSync(join(dir, "opencode", "skills", "not-a-skill")))
   assert.ok(existsSync(join(dir, "opencode", "plugin-settings.json")))
   const config = JSON.parse(readFileSync(join(dir, "opencode", "opencode.jsonc"), "utf8"))
-  assert.deepEqual(config, { websearch: false, plugin: ["x-plugin@1.2.3"] })
+  const copied = join(dir, "opencode", "extra-plugins", local.split("/").pop()!)
+  assert.deepEqual(config, { websearch: false, plugins: ["x-plugin@1.2.3", copied] })
+  assert.ok(existsSync(join(copied, "index.js")))
+  assert.ok(!existsSync(join(copied, ".git")))
 })
 
 test("an extra skill may not replace one of ours, and a folder without skills is refused", () => {

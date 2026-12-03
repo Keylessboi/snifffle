@@ -19,7 +19,10 @@ import type { ModelRef, ProviderID } from "../shared/types.ts"
 export interface ProfileExtras {
   /** Folders whose subfolders each hold a SKILL.md; copied into the profile's skills. */
   skills?: string[]
-  /** npm plugin specs pinned to an exact version, such as "name@1.2.3". */
+  /**
+   * Plugins: an npm spec pinned to an exact version ("name@1.2.3"), or a local folder with an index.js
+   * (a checkout at a fixed commit), which is copied into the profile.
+   */
   plugins?: string[]
   /** Files copied into the profile's OpenCode config folder by name (a plugin's own settings). */
   files?: string[]
@@ -28,7 +31,8 @@ export interface ProfileExtras {
 const PINNED = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*@\d+\.\d+\.\d+$/i
 export function checkExtras(extras: ProfileExtras): void {
   for (const spec of extras.plugins ?? [])
-    if (!PINNED.test(spec)) throw new Error(`plugin "${spec}" must name an exact version, such as name@1.2.3`)
+    if (!PINNED.test(spec) && !existsSync(join(spec, "index.js")))
+      throw new Error(`plugin "${spec}" must be name@X.Y.Z (an exact version) or a folder with an index.js`)
   for (const dir of extras.skills ?? [])
     if (!existsSync(dir) || !readdirSync(dir, { withFileTypes: true }).some((e) => e.isDirectory() && existsSync(join(dir, e.name, "SKILL.md"))))
       throw new Error(`${dir} has no skill folders (each needs a SKILL.md)`)
@@ -48,9 +52,17 @@ export function addExtras(configDir: string, extras: ProfileExtras): void {
   }
   for (const file of extras.files ?? []) cpSync(resolve(file), join(opencode, basename(file)), { dereference: true })
   if (extras.plugins?.length) {
+    const plugins = extras.plugins.map((spec) => {
+      if (PINNED.test(spec)) return spec
+      // OpenCode V2 takes a local plugin as an absolute folder path; the copy lives inside the profile.
+      const target = join(opencode, "extra-plugins", basename(resolve(spec)))
+      cpSync(resolve(spec), target, { recursive: true, dereference: true, filter: (src) => basename(src) !== ".git" })
+      return target
+    })
     const path = join(opencode, "opencode.jsonc")
     const config = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>
-    writeFileSync(path, JSON.stringify({ ...config, plugin: extras.plugins }, null, 2))
+    // V2's key; V1 used "plugin".
+    writeFileSync(path, JSON.stringify({ ...config, plugins }, null, 2))
   }
 }
 

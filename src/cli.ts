@@ -37,13 +37,13 @@ const HELP = `gm <command>
                  [--rounds N] [--model provider/id] [--keep] [--task-cap PERCENT] [--no-free-first]
                   [--no-research | --research only]  (a read-only brief precedes the first build round)
                  [--sandbox-ro PATH]... [--verify-ro PATH]... [--input DIR]... [--mount SRC:DST]... [--gpu] [--seed PATCH] [--allow-binary] [--no-sandbox] [--store-task]
-                 [--checker-good PATCH] [--checker-bad PATCH]... [--team N] [--skills DIR]... [--plugin NAME@X.Y.Z]... [--profile-file FILE]...   (alias: run)
+                 [--checker-good PATCH] [--checker-bad PATCH]... [--team N] [--skills DIR]... [--plugin NAME@X.Y.Z|DIR]... [--profile-file FILE]...   (alias: run)
   verify --repo DIR --seed PATCH --verify CMD [--verify-ro PATH]... [--input DIR]... [--apply]
                             check a saved patch again without calling any model
   check-checker --repo DIR --verify CMD --good PATCH [--bad PATCH]...
                              test the check on known patches before paying for a model round
   trial --tasks FILE.json --model provider/id [--repeats N] [--label TEXT] [--allow-shell] [--research on] [--effort low|high|max] [--no-sandbox]
-                 [--team N] [--skills DIR]... [--plugin NAME@X.Y.Z]... [--profile-file FILE]...
+                 [--team N] [--skills DIR]... [--plugin NAME@X.Y.Z|DIR]... [--profile-file FILE]...
                              one fixed-model round per task and repeat; no escalation, no patches
   spend <run-dir|agent.jsonl>... [--json]
                             where agents spent wall time and tokens, by activity
