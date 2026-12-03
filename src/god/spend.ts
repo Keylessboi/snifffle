@@ -9,7 +9,7 @@
 
 export const ACTIVITIES = [
   "benchmark", "profiling & analysis", "read files", "search files", "inspect game data", "image compare",
-  "web & downloads", "write & edit", "build & run", "other shell", "other tool", "model",
+  "web & downloads", "write & edit", "build & run", "waiting on a job", "other shell", "other tool", "model",
 ] as const
 export type Activity = (typeof ACTIVITIES)[number]
 
@@ -59,6 +59,12 @@ function classifyPart(part: string): Activity {
   return /^python3?\b/.test(part) ? "profiling & analysis" : "other shell"
 }
 
+/** A sleep of 10 s or more, or a loop that sleeps between checks. */
+function isWaiting(command: string): boolean {
+  if (/\b(for|while|until)\b[\s\S]*\bsleep\s+\d/.test(command)) return true
+  return [...command.matchAll(/\bsleep\s+(\d+(?:\.\d+)?)(m?)\b/g)].some((m) => Number(m[1]) * (m[2] ? 60 : 1) >= 10)
+}
+
 /** The activity a tool call belongs to, from the tool name and, for the shell, its command. */
 export function activityOf(tool: string, input: Record<string, unknown>): Activity {
   switch (tool) {
@@ -67,7 +73,10 @@ export function activityOf(tool: string, input: Record<string, unknown>): Activi
     case "write": case "edit": case "patch": case "multiedit": return "write & edit"
     case "webfetch": case "websearch": return "web & downloads"
     case "shell": case "bash": {
-      const found = new Set(shellParts(String(input.command ?? "")).map(classifyPart))
+      const command = String(input.command ?? "")
+      const found = new Set(shellParts(command).map(classifyPart))
+      // `sleep 240; cat run.log` or a polling loop is the agent idling until a background job finishes, not reading.
+      if (isWaiting(command) && !found.has("benchmark") && !found.has("build & run")) return "waiting on a job"
       return PRIORITY.find((a) => found.has(a)) ?? "other shell"
     }
     default: return "other tool"
