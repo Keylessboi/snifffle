@@ -357,3 +357,22 @@ Flash, under $0.01 in total).
   $0.19 (PERF-3: $0.45). The relay never fired (no model was limited).
 - **Where the time went** (`gm spend`): round 1 waited on jobs 39% of its time even with the idle note; round 2 spent 77%
   running benchmarks. Making each measurement cheaper is the larger lever.
+
+## CHECK-2 A steadier performance check (2026-12-03)
+- **Why.** Five runs of the old check on the same PERF-4 patch gave FPS +2.6% to +13.7% and SSIM 0.959 to 0.978 (two
+  passes). Untouched-game FPS ranged 58–84 across checks.
+- **SSIM probe** (4 reference frames per side, no model): untouched vs untouched 0.975–0.997; patch vs patch
+  0.986–0.995; untouched vs patch 0.956–0.983, with one odd untouched frame scoring 0.956–0.961 against every patch
+  frame. The untouched game's own frame varies, so one frame per side could decide the verdict.
+- **Change.** SSIM: three reference frames per side, median over the nine cross pairs. FPS: five interleaved rounds
+  of 40 s instead of two of 60 s (variation is mostly between launches); pass needs +10% overall with at most one
+  round under +3%. A check now takes about 17 minutes instead of 7. The task text describes the new rules.
+- **Validation** (no model):
+  - PERF-4 patch, run A: SSIM median 0.967 (0.952–0.983), FPS +7.4% (rounds −0.6, −5.7, +17.6, +13.5, +14.2). FAIL.
+  - PERF-4 patch, run B: SSIM median 0.960 (0.957–0.981), FPS +8.4% (+9.2, +8.5, +7.9, +7.5, +9.1). FAIL.
+  - A mod that changes nothing: SSIM 0.987, FPS −5.2% (−3.3, −1.6, −13.2, −0.0, −7.2). FAIL.
+- **Reading.** Both runs agree: the patch is a real but sub-threshold result (about +8% FPS, SSIM about 0.963), and its
+  earlier passes were noise. Run A's first two rounds and the no-op's third round still show slow drift or outliers
+  of 10+ points within one check, and the no-op's mean of −5% hints that loading any overlay mod costs a few percent,
+  which the untouched-game arm does not pay. Next: measure that cost directly (untouched vs no-op, several checks)
+  and, if real, use the no-op mod as the comparison arm.
