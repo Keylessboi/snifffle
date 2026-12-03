@@ -41,3 +41,19 @@ export function clampShellTimeout(input: unknown, maxMs: number, clock: Clock | 
   const limit = Math.min(maxMs, left)
   return wanted > limit ? { ...input, timeout: limit } : input
 }
+
+/** A sleep of 10 s or more, or a loop that sleeps between checks: the agent idling until a job finishes. */
+export function isIdleWait(command: string): boolean {
+  if (/\b(for|while|until)\b[\s\S]*\bsleep\s+\d/.test(command)) return true
+  return [...command.matchAll(/\bsleep\s+(\d+(?:\.\d+)?)(m?)\b/g)].some((m) => Number(m[1]) * (m[2] ? 60 : 1) >= 10)
+}
+
+/**
+ * Feedback after a shell call that only waited. In PERF-3 the prompt's advice to use waits for low-CPU work was
+ * ignored (agents slept up to 83% of a round), while harness-injected notes were acted on; so the harness says it.
+ */
+export function idleNote(command: string, elapsedMs: number, idleTotalMs: number): string | null {
+  if (elapsedMs < 60_000 || !isIdleWait(command)) return null
+  const s = Math.round(elapsedMs / 1000), total = Math.round(idleTotalMs / 60_000)
+  return `[harness] This call only waited (${s} s; about ${total} min of waiting so far). Your thinking runs on a remote server and costs this machine nothing, so do not sleep while a job runs: research the next problem, read code, or prepare the next candidate, then read the job's output file when you next need it.`
+}

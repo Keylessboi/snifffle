@@ -312,6 +312,10 @@ Flash, under $0.01 in total).
   calling overlaps model and tool time (AsyncLM, arXiv 2412.07017; arXiv 2605.15077, 2410.21620); speculative tool use
   hides tool latency (PASTE, arXiv 2603.18897; TomasuLLM, arXiv 2609.38201). PERF-3 shows the prompt alone did not
   work: the agents slept (`sleep 240; cat log`) for up to 83% of a round.
+- **Idle-wait note.** Since the prompt rule failed and harness notes were acted on (the clock), the plugin now appends
+  a note to any shell call that only waited a minute or more (a sleep of 10 s or more, or a polling loop): how long
+  it waited, the session's total, and what to do instead. Live: a free DeepSeek agent quoted the note back word for
+  word. Whether it changes behaviour in a long run is for PERF-4 to show (`gm spend` measures waiting directly).
 - **Benchmark queue.** `bench.py` takes an exclusive lock: a run started while another is going waits (up to 45 min)
   and says so; `results.json` records the wait and the load average before and after. The task file tells agents.
   Tested with a held lock; not yet in a full run.

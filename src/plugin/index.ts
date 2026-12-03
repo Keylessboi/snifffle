@@ -10,7 +10,7 @@ import { stateDir } from "../shared/paths.ts"
 import { modelKey, type ModelRef, type ProviderID } from "../shared/types.ts"
 import { chooseDefault, guardRequest, guardTaskCap, resolveModel, retryDecision, type Deps } from "./policy.ts"
 import { boardTools } from "./board-tools.ts"
-import { clampShellTimeout, clockFromEnv, clockNote } from "./clock.ts"
+import { clampShellTimeout, clockFromEnv, clockNote, idleNote } from "./clock.ts"
 
 /** One shell call may block the agent this long; longer commands continue in the background (PERF-1: 10–13 min blocks). */
 const MAX_SHELL_MS = 5 * 60_000
@@ -128,9 +128,14 @@ async function setup(ctx: any) {
   const clock = clockFromEnv(process.env)
   const clockSeen = new Map<string, number>()
 
+  const shellStarted = new Map<string, { command: string; at: number }>()
+  const idleMs = new Map<string, number>()
   await ctx.tool.hook("execute.before", (event: any) => {
     try {
-      if (event.tool === "shell") event.input = clampShellTimeout(event.input, MAX_SHELL_MS, clock, Date.now())
+      if (event.tool === "shell") {
+        event.input = clampShellTimeout(event.input, MAX_SHELL_MS, clock, Date.now())
+        shellStarted.set(event.callID ?? event.sessionID, { command: String(event.input?.command ?? ""), at: Date.now() })
+      }
     } catch (error) { warn("shell timeout", error) }
   })
 
@@ -143,6 +148,14 @@ async function setup(ctx: any) {
         // Appended to a new tool result, so no earlier bytes change and the prompt cache holds.
         const note = clockNote(clock, Date.now(), clockSeen.get(event.sessionID) ?? 0)
         if (note) { clockSeen.set(event.sessionID, note.bucket); content.push({ type: "text", text: note.text }); changed = true }
+      }
+      const started = event.tool === "shell" ? shellStarted.get(event.callID ?? event.sessionID) : undefined
+      if (started) {
+        shellStarted.delete(event.callID ?? event.sessionID)
+        const elapsed = Date.now() - started.at
+        const idle = (idleMs.get(event.sessionID) ?? 0) + elapsed
+        const note = idleNote(started.command, elapsed, idle)
+        if (note) { idleMs.set(event.sessionID, idle); content.push({ type: "text", text: note }); changed = true }
       }
       if (!NEVER_CAP.has(event.tool) && !event.tool.startsWith("board_")) {
         content = content.map((part: any) => {

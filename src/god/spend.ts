@@ -6,6 +6,7 @@
 // Cached input is the whole history re-sent every step: each tool result is charged for its size times the number
 // of later steps that re-send it, and the rest goes to the prompt (system, task, brief). All shares are estimates
 // from character counts; token totals are exact.
+import { isIdleWait } from "../plugin/clock.ts"
 
 export const ACTIVITIES = [
   "benchmark", "profiling & analysis", "read files", "search files", "inspect game data", "image compare",
@@ -59,12 +60,6 @@ function classifyPart(part: string): Activity {
   return /^python3?\b/.test(part) ? "profiling & analysis" : "other shell"
 }
 
-/** A sleep of 10 s or more, or a loop that sleeps between checks. */
-function isWaiting(command: string): boolean {
-  if (/\b(for|while|until)\b[\s\S]*\bsleep\s+\d/.test(command)) return true
-  return [...command.matchAll(/\bsleep\s+(\d+(?:\.\d+)?)(m?)\b/g)].some((m) => Number(m[1]) * (m[2] ? 60 : 1) >= 10)
-}
-
 /** The activity a tool call belongs to, from the tool name and, for the shell, its command. */
 export function activityOf(tool: string, input: Record<string, unknown>): Activity {
   switch (tool) {
@@ -76,7 +71,7 @@ export function activityOf(tool: string, input: Record<string, unknown>): Activi
       const command = String(input.command ?? "")
       const found = new Set(shellParts(command).map(classifyPart))
       // `sleep 240; cat run.log` or a polling loop is the agent idling until a background job finishes, not reading.
-      if (isWaiting(command) && !found.has("benchmark") && !found.has("build & run")) return "waiting on a job"
+      if (isIdleWait(command) && !found.has("benchmark") && !found.has("build & run")) return "waiting on a job"
       return PRIORITY.find((a) => found.has(a)) ?? "other shell"
     }
     default: return "other tool"

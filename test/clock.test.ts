@@ -31,3 +31,12 @@ test("long shell timeouts are capped, and never run past the deadline", () => {
   assert.deepEqual(clampShellTimeout({ command: "x", timeout: 4 * MIN }, 5 * MIN, clock, 87 * MIN), { command: "x", timeout: 2 * MIN })
   assert.equal(clampShellTimeout(null, 5 * MIN, null, 0), null)
 })
+
+test("a shell call that only waited a minute or more gets a note; work and short pauses do not", async () => {
+  const { idleNote } = await import("../src/plugin/clock.ts")
+  assert.match(idleNote("sleep 240; cat /tmp/ab.log", 241_000, 600_000) ?? "", /only waited \(241 s; about 10 min/)
+  assert.match(idleNote("for i in $(seq 90); do grep -q done x.log && break; sleep 2; done", 90_000, 90_000) ?? "", /do not sleep/)
+  assert.equal(idleNote("sleep 240; cat /tmp/ab.log", 30_000, 30_000), null, "under a minute")
+  assert.equal(idleNote("python3 /opt/gmcheck/bench.py --out r", 300_000, 0), null, "a benchmark is work")
+  assert.equal(idleNote("sleep 2; cat x", 70_000, 70_000), null)
+})
