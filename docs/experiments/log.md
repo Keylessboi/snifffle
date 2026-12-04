@@ -446,7 +446,16 @@ Flash, under $0.01 in total).
   savings show. One check each, so this is a hypothesis.
 - **Lesson for the check (CHECK-3, proposed).** CHECK-2 reduced noise but a single check still flips on patches near
   the bar: two of two first passes failed on repeat. Proposal: a pass needs two consecutive passing checks of the same
-  patch (about 20 min more, only for candidates that pass once), and the report gives both. Not yet applied.
+  patch (about 20 min more, only for candidates that pass once), and the report gives both. Applied (CHECK-3).
+
+## CHECK-3 Two passing checks in a row (2026-12-04)
+- **Why.** TEAM-1: both patches that passed check v3 once failed the same check on repeat (run 3: +12.6% then +8.3%;
+  run 2 without its profiler line: SSIM 0.971 then 0.958). Single checks of patches near the bar are coin flips.
+- **Change (lead-owned check).** The performance check runs itself a second time when the first check passes; a pass
+  needs both. A first fail ends it, so failing patches cost no extra time. Applied to the live check (v3) and the
+  combined-measures check (v4); both task texts state the rule. Logic tested with stubbed checks (pass-pass passes;
+  pass-fail and fail fail). Earlier results are not re-scored under it; none of them passed twice.
+- **Cost of the rule.** About 10-20 more minutes of benchmarks per first-time pass; no model cost.
 
 ## SUITE-3 Harder suite: 24 original multi-file Python tasks (built 2026-12-04)
 - **Why.** Suite v2's dev split is saturated (EXP-008b: 70/70), so it cannot show whether a skill set, research first or
