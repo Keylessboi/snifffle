@@ -477,3 +477,35 @@ Flash, under $0.01 in total).
   interleaved by task. Analysis: per-task pass counts (0-2) paired, exact sign test on tasks that differ; cost, steps
   and wall time per pass reported beside it. Budget cap $1.50 in total. Runs start after TEAM-1, so no agent's tests
   compete with the GPU benchmarks for the CPU.
+
+## SUITE-3 calibration and audit (2026-12-04)
+- **Run.** DeepSeek V4.1 Flash `#low`, one round, no research, all 24 tasks once: 21 pass, 3 fail, $0.46, 546 steps,
+  86 min. Grading ran each task's hidden tests (52-96 per task); no transcript touched the hidden tests or the grader.
+- **Audit of the 3 failures (lead).** Each failing hidden test read against its TASK.md:
+  - a-sheet-recalc: a formula whose result is text, inside a range, is expected to be skipped. The spec said text cells
+    are skipped and formula cells contribute their value, so it was ambiguous. Fixed in TASK.md (stated); test kept.
+  - c-unit-convert: (1) exact message for `batch` with an argument; not stated, so the test now checks only exit code 2,
+    empty stdout and the `error: ` prefix. (2) Unknown target unit reported before a bad quantity: stated; fair.
+  - d-merge3: passed `base_region` as the third positional argument; the spec names it but not its position, so the
+    test now passes it by name.
+  After the fixes all 24 tasks re-validate (starter fails, reference passes 3 of 3). Re-graded: 22 of 24 pass (92%);
+  a-sheet-recalc and c-unit-convert still fail on fair tests. Re-frozen, hash `459c21f4bf94c4ee`.
+- **Result against the target.** The target was a 30-70% baseline; 92% is far above it, so the suite is near ceiling
+  for this model. As pre-registered, no task is dropped for being too easy. Multi-file specs with hidden tests did not
+  by themselves make the work hard for DeepSeek V4.1 Flash.
+
+## PERF-5 Faster, lighter, smaller: combined check (pre-registered 2026-12-04)
+- **Design.** One solo run, DeepSeek V4.1 Flash `#low`, research first (with the broadened research prompt), one round,
+  90 min cap, on the PERF-5 task: frame rate, peak memory and data size, guards on all three, visual similarity
+  >= 0.97, at least one goal (FPS +10%, memory -10%, data size -20%), and two passing checks in a row (CHECK-3).
+  Check v4 is first smoke-tested on a settings-only patch so a crash in the new measures cannot waste the run.
+- **Measures.** Pass; FPS, memory and size change; which goals and guards; cost; whether the research brief ranks any
+  approach beyond settings and small edits, and whether the agent tries one.
+
+## EXP-012 Baseline vs Superpowers on suite 3 (pre-registered in SUITE-3; amended 2026-12-04 before any run)
+- **Unchanged.** Two repeats per arm, interleaved by task with alternating order; paired per-task pass counts, exact
+  sign test on tasks that differ.
+- **Amendment.** Calibration put the baseline at 92%, so the pass-rate comparison can show little gain (ceiling).
+  Added before any EXP-012 run: secondary paired outcomes per task, cost, steps and wall time (median of each arm's
+  two runs, Wilcoxon signed-rank over the 24 tasks), and hidden-test failures per run. Budget cap raised from $1.50 to
+  $3.00 (calibration cost $0.46 per arm-repeat; the harness allowance has room).
