@@ -54,6 +54,8 @@ export function researchPrompt(task: string): string {
     "Before the web, read the files and installed software the task names (configuration, scripts, data paths): the environment in use beats upstream documentation, which may describe a different version.",
     "Tag every fact: [checked here: file:line] when you read it in this environment, [upstream: URL] when it comes from documentation or source that may differ from what is installed, [guess] otherwise. If you could not read something, quote the error instead of saying it is unreadable.",
     "Research the task's core problem in several kinds of source from the list above, the AI labs' research pages and conference papers included, and report what each kind gave, or that nothing relevant came up.",
+    // PERF-1 to TEAM-1: every brief ranked only settings and small edits, and agents stopped there.
+    "Look beyond the obvious knobs. Besides settings and small edits, look for deeper changes: to how the system represents and stores its data, how it organises its work, or techniques that recent industry practice and research have introduced for this kind of problem. Rank at least one such deeper approach among the candidates, with what it would take and what it could gain, even if it is too large for one session.",
     "",
     "Answer with a research brief in this order and nothing else, in under 8000 characters:",
     "1. The goal and success measure as you understand them.",
