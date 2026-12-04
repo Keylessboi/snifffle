@@ -89,7 +89,7 @@ scripts.
 
 ## Open before writing
 
-- Finish TEAM-1, re-score with check v3, write up.
+- TEAM-1 done (no reliable pass; single checks flip near the bar). Decide on CHECK-3 (two passing checks).
 - Suite 3 calibration and failure audit, then EXP-012 baseline and SKILLS-1.
 - PERF-5 on the combined frame-rate, memory and size check.
 - Decide on venue and length (workshop paper vs arXiv report).

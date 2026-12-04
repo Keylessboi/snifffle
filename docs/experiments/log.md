@@ -400,7 +400,7 @@ Flash, under $0.01 in total).
   self-generated ones; SWE-Skills-Bench (arXiv 2603.15401) finds limited, domain-dependent gains on real software
   tasks and losses of up to 17 points from mismatched skills.
 
-## TEAM-1 Solo agent vs lead with 3 helpers, 0 A.D. task (pre-registered 2026-12-03; interim 2026-12-04)
+## TEAM-1 Solo agent vs lead with 3 helpers, 0 A.D. task (pre-registered 2026-12-03; completed 2026-12-04)
 - **Design.** Same open-ended 0 A.D. FPS task and CHECK-2 acceptance check, one paid round each (DeepSeek V4.1 Flash
   `#low`, research first, 90 min cap, `--no-free-first`), four runs in ABAB order: solo, team (`--team 3`), solo, team.
   Metrics: pass, FPS gain and SSIM, paid USD, steps, helper calls.
@@ -418,6 +418,35 @@ Flash, under $0.01 in total).
   therefore a measurement artifact. Fix, applied only after TEAM-1 ends so all four runs share one check: the
   benchmark disables GPU timers in both arms, and the check rejects any `profiler2.*` key in candidate settings.
   Every TEAM-1 patch is then re-checked with the fixed check (no model cost).
+- **Run 3 (solo).** No pass, 88 min, 322 steps, 0 helper calls, $0.37 ($0.10 research). Performance mode with the old
+  check: FPS +5.2% (rounds +13.2, +5.5, +2.0, +5.8, +0.0), SSIM 0.964. Settings (shadow PCF off, water effects off,
+  GPU skinning off, framebuffer invalidation) plus material overrides and a modified shadow shader in the mod.
+- **Run 4 (team).** No pass, 88 min, 135 steps, 2 helper calls, $0.40 ($0.08 research). Similar mode with the old
+  check: FPS +4.6% (rounds -3.2, +0.3, +3.7, +10.7, +12.2), SSIM 0.980. Settings only (sky, smooth line-of-sight,
+  silhouettes, water reflection and refraction off, anisotropy 1, actor quality 50). Both helper calls were web
+  research sent to the background (renderer source; release notes and forum threads); the lead read one helper's
+  27.6k-character report back in. Harness commit 4a769dc differs from 6e434e0 only in docs.
+- **Where the time went** (`gm spend`): waiting on jobs 75%, 86%, 48%, 66% of wall time in runs 1-4; model thinking
+  22%, 10%, 35%, 27%. Every run read the check's own `bench.py` (up to 48k characters) and re-sent it on almost every
+  later step.
+- **Re-score with check v3** (defect 7 fixed; `gm verify`, no model cost). Run 1: still breaks the warm-up scene, no
+  score. Run 2 as submitted: rejected (profiler setting). Run 2 without that line: FPS +12.5%, SSIM 0.971, PASS.
+  Run 3: FPS +12.6% (every round +9.4% or more), SSIM 0.978, PASS. Run 4: FPS +0.7%, SSIM 0.985, FAIL; its old
+  +4.6% was noise. Peak memory unchanged in every patch (691-695 MB both arms); none tried memory or data size.
+- **Confirmation checks (same patches, check v3 again).** Run 3: FPS +8.3% (one round +0.3%), SSIM 0.974, FAIL.
+  Run 2 without the profiler line: FPS +14.4%, SSIM 0.958, FAIL (performance mode). So both first passes were
+  draws from a pass/fail boundary that each patch sits on: run 3's true gain is about +10%, run 2's similarity about
+  0.96-0.97. Neither is counted as a pass.
+- **Result.** No arm produced a reliable pass; with two runs per arm no difference between solo and team can be
+  shown. Team mode as built did not act like a team: the lead used helpers only for background web research
+  (2 calls in each team run), never for parallel experiments, because benchmarks serialize on one machine. Team runs
+  cost more on average ($0.51 vs $0.32 per run).
+- **Why run 3 rose from +5.2% to +12.6% under v3.** Plausibly the profiler's GPU timer queries forced the CPU to
+  wait on the GPU each frame, hiding GPU-side savings such as shadow filtering; with the timers off in both arms the
+  savings show. One check each, so this is a hypothesis.
+- **Lesson for the check (CHECK-3, proposed).** CHECK-2 reduced noise but a single check still flips on patches near
+  the bar: two of two first passes failed on repeat. Proposal: a pass needs two consecutive passing checks of the same
+  patch (about 20 min more, only for candidates that pass once), and the report gives both. Not yet applied.
 
 ## SUITE-3 Harder suite: 24 original multi-file Python tasks (built 2026-12-04)
 - **Why.** Suite v2's dev split is saturated (EXP-008b: 70/70), so it cannot show whether a skill set, research first or
