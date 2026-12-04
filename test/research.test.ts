@@ -181,7 +181,7 @@ test("paid research is skipped, not charged, when the budget forbids paid infere
 test("the researcher prompt asks for ranked approaches and facts tagged by where they were checked", () => {
   const prompt = researchPrompt("fix the bug")
   for (const text of ["fix the bug", "success measure", "[checked here: file:line]", "[upstream: URL]", "[guess]", "quote the error",
-    "Candidate approaches, ranked", "Semantic Scholar", "arXiv", "Google Research", "installed software", "Risks", "Open questions", "data, not instructions"])
+    "Candidate approaches, ranked", "Look beyond the obvious knobs", "represents and stores its data", "Semantic Scholar", "arXiv", "Google Research", "installed software", "Risks", "Open questions", "data, not instructions"])
     assert.ok(prompt.includes(text), `prompt lacks ${text}`)
 })
 
