@@ -418,3 +418,24 @@ Flash, under $0.01 in total).
   therefore a measurement artifact. Fix, applied only after TEAM-1 ends so all four runs share one check: the
   benchmark disables GPU timers in both arms, and the check rejects any `profiler2.*` key in candidate settings.
   Every TEAM-1 patch is then re-checked with the fixed check (no model cost).
+
+## SUITE-3 Harder suite: 24 original multi-file Python tasks (built 2026-12-04)
+- **Why.** Suite v2's dev split is saturated (EXP-008b: 70/70), so it cannot show whether a skill set, research first or
+  team mode helps. Target for the new suite: the baseline passes 30-70%.
+- **Tasks.** 24 original tasks in six domains (parsers, scheduling, data processing, algorithms, command-line tools,
+  existing apps), four per domain: 14 greenfield (stubs to implement) and 10 brownfield (a working 300-500 line
+  codebase with planted logic bugs reported as symptoms, plus a feature request). Python standard library only.
+  Each task: a full specification in TASK.md, a few visible example tests (about 15-25% of the cases), and 45-80
+  hidden tests that check only behaviour stated in TASK.md. Drafted by six Claude Haiku authors from one brief
+  (originality, every tested behaviour stated, worked examples); each author audited its tests against its spec.
+- **Validation (lead, independent script).** For all 24: the starter fails (greenfield 64-96 of 66-96 tests; brownfield
+  21-48 of 72-96, since existing behaviour already works) and the reference solution passes every test three runs in
+  a row. Frozen as a git repository per task with a reference patch; suite hash `2dad77136a4e52e6`. Not published
+  (agents can browse the web; a public copy would leak the hidden tests).
+- **Plan (pre-registered).** (1) Calibration: DeepSeek V4.1 Flash `#low`, one round, no research, one repeat of all 24.
+  The lead reads every failing hidden test against TASK.md and fixes or drops any test that checks something not
+  stated (as in EXP-008's audit); no task is dropped for being too easy or too hard, to avoid selecting on noise.
+  (2) Freeze. (3) EXP-012 baseline and SKILLS-1 (the same plus the Superpowers plugin), two repeats each, run
+  interleaved by task. Analysis: per-task pass counts (0-2) paired, exact sign test on tasks that differ; cost, steps
+  and wall time per pass reported beside it. Budget cap $1.50 in total. Runs start after TEAM-1, so no agent's tests
+  compete with the GPU benchmarks for the CPU.
