@@ -399,3 +399,22 @@ Flash, under $0.01 in total).
   comparison. Literature: SkillsBench (arXiv 2602.12670) reports +16.2 points from curated skills and none from
   self-generated ones; SWE-Skills-Bench (arXiv 2603.15401) finds limited, domain-dependent gains on real software
   tasks and losses of up to 17 points from mismatched skills.
+
+## TEAM-1 Solo agent vs lead with 3 helpers, 0 A.D. task (pre-registered 2026-12-03; interim 2026-12-04)
+- **Design.** Same open-ended 0 A.D. FPS task and CHECK-2 acceptance check, one paid round each (DeepSeek V4.1 Flash
+  `#low`, research first, 90 min cap, `--no-free-first`), four runs in ABAB order: solo, team (`--team 3`), solo, team.
+  Metrics: pass, FPS gain and SSIM, paid USD, steps, helper calls.
+- **Interruption.** The owner stopped the machine overnight during run 3. Runs 3 and 4 were restarted from scratch the
+  next morning on the same harness commit; run 3's partial attempt is discarded.
+- **Run 1 (solo).** No pass, timed out at 88 min, 223 steps, $0.27 ($0.06 research). The final patch (removing shadow
+  casting from small plants, plus settings) broke the check's warm-up scene, so no score. Its notes measured
+  `shadows=false` at +30% FPS and found shadow-map resolution irrelevant: the cost is drawing the casters.
+- **Run 2 (team).** No pass, stopped at the time cap (82 min), 153 steps, 2 helper calls, $0.62 ($0.16 research).
+  Performance mode: FPS +20.4% (rounds +15.9, +21.1, +32.7, +17.0, +16.0), SSIM 0.964 against the 0.97 bar.
+- **Check defect 7 (lead-owned), found by run 2's agent.** The benchmark turns on the engine's profiler (it reads frame
+  times from it), and with it the profiler's GPU timer queries, which normal players never run. Run 2's settings
+  disable those timers (`profiler2.gpu.arb.enable = false`), worth about +6% in its own A/B. The agent labelled it
+  "removes only benchmark profiler GL timer queries", so it was reported, not hidden. Part of run 2's +20.4% is
+  therefore a measurement artifact. Fix, applied only after TEAM-1 ends so all four runs share one check: the
+  benchmark disables GPU timers in both arms, and the check rejects any `profiler2.*` key in candidate settings.
+  Every TEAM-1 patch is then re-checked with the fixed check (no model cost).
