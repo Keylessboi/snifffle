@@ -352,14 +352,14 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       level: decision.level, reasons: decision.reasons, backend: decision.backend, model: modelKey(roundModel), effort: effort ?? null, free: freeRound,
       winner: result.winner?.actor ?? null, startedAt: roundStarted, endedAt: Date.now(),
       agents: result.agents.map((a) => ({
-        actor: a.actor, verified: a.verified, files: a.files.length, touchedTests: a.touchedTests, timedOut: a.timedOut,
+        actor: a.actor, verified: a.verified, files: a.files.length, rejected: a.rejected, touchedTests: a.touchedTests, timedOut: a.timedOut,
         errors: a.errors.slice(0, 3), skills: a.skills, tools: a.tools, steps: a.steps, tokens: a.tokens,
         costUsd: agentCost(a, roundModel, roundPaid),
       })),
     })
     for (const agent of result.agents) {
       cost += agentCost(agent, roundModel, roundPaid)
-      log(`  ${agent.actor}: ${agent.files.length} file(s) changed, verify=${agent.verified}${agent.timedOut ? ", timed out" : ""}${agent.errors.length ? `, error: ${agent.errors[0]!.slice(0, 200)}` : ""}`)
+      log(`  ${agent.actor}: ${agent.files.length} file(s) changed, verify=${agent.verified}${agent.rejected ? `, rejected: ${agent.rejected.slice(0, 300)}` : ""}${agent.timedOut ? ", timed out" : ""}${agent.errors.length ? `, error: ${agent.errors[0]!.slice(0, 200)}` : ""}`)
     }
     log(`  ${result.reason}`)
 
@@ -376,7 +376,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
     }
     // A run that never reached the model says nothing about task difficulty: stop, do not escalate.
     // A timed-out agent did work, so it counts as a real attempt, never as an error.
-    if (result.agents.every((a) => !a.patch && a.errors.length && !a.timedOut)) {
+    if (result.agents.every((a) => !a.patchBytes && a.errors.length && !a.timedOut)) {
       const rateLimited = result.agents.some((a) => isRateLimit({ message: a.errors.join(" ") }))
       if (viaFreeFirst) {
         if (!relayRecorded.has(modelKey(roundModel)))
@@ -399,9 +399,9 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
       stopped = rateLimited ? "model rate limit" : "all agents errored"
       break
     }
-    const failed = result.agents.find((a) => a.patch && !a.rejected) ?? result.agents[0]!
+    const failed = result.agents.find((a) => a.patchBytes && !a.rejected) ?? result.agents[0]!
     // Keep paid-for work: the next round continues from this attempt. A rejected patch is never reused.
-    if (failed.patch && !failed.rejected) seed = join(result.runDir, `${failed.actor}.patch`)
+    if (failed.patchBytes && !failed.rejected) seed = join(result.runDir, `${failed.actor}.patch`)
     feedback = failed.verifyOutput || `(the verify command "${options.verify}" failed without printing anything)`
     if (options.carry !== false && rounds.length - unusedRounds < options.maxRounds) await writeHandover(result)
     if (viaFreeFirst) {

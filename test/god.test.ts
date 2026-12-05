@@ -78,3 +78,40 @@ test("stopping the harness also stops the agents it launched", async () => {
   await new Promise((r) => setTimeout(r, 300))
   assert.equal(running(), false)
 })
+
+test("a patch larger than any output buffer is collected from a file and verified (PERF-5)", async () => {
+  const dir = repo()
+  const big: Launcher = async (command, args, options) => {
+    if (command === "sh") return launch(command, args, options)
+    const { randomBytes } = await import("node:crypto")
+    writeFileSync(join(options.cwd, "big.bin"), randomBytes(70 * 1024 * 1024))
+    return { code: 0, timedOut: false, stderr: "", stdout: "" }
+  }
+  const result = await runRound({ ...base, agents: 1, repo: dir, launcher: big, allowBinary: true, verify: "test $(wc -c < big.bin) -eq 73400320" })
+  const run = result.agents[0]!
+  assert.equal(run.rejected, null)
+  assert.deepEqual(run.binaryFiles, ["big.bin"])
+  assert.ok(run.patchBytes > 64 * 1024 * 1024)
+  assert.equal(run.patch, "")
+  assert.equal(run.verified, true)
+  assert.equal(result.winner?.actor, "agent-1")
+  await cleanup(dir, result)
+})
+
+test("a tree whose changes cannot be collected is rejected with the reason and kept by cleanup", async () => {
+  const dir = repo()
+  const { chmodSync, existsSync, mkdirSync } = await import("node:fs")
+  const locked: Launcher = async (command, args, options) => {
+    if (command === "sh") return launch(command, args, options)
+    mkdirSync(join(options.cwd, "locked")); writeFileSync(join(options.cwd, "locked", "work.txt"), "paid for\n")
+    chmodSync(join(options.cwd, "locked"), 0o000)
+    return { code: 0, timedOut: false, stderr: "", stdout: "" }
+  }
+  const result = await runRound({ ...base, agents: 1, repo: dir, launcher: locked, verify: "true" })
+  const run = result.agents[0]!
+  assert.match(run.rejected ?? "", /^its changes could not be collected: /)
+  assert.equal(run.verified, false)
+  await cleanup(dir, result)
+  assert.ok(existsSync(join(run.worktree, "locked")))
+  chmodSync(join(run.worktree, "locked"), 0o755)
+})

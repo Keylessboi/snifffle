@@ -72,6 +72,8 @@ export interface AgentRun {
   stderr: string
   tokens: { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number }
   patch: string
+  /** Size of the patch file; `patch` is empty when the patch is too large to hold in memory. */
+  patchBytes: number
   files: string[]
   /** The agent edited test files, so a passing verify command proves less. */
   touchedTests: boolean
@@ -186,13 +188,27 @@ const hostGit = async (args: string[], env: Record<string, string> = {}) =>
     env: { PATH: process.env.PATH ?? "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", ...env },
   })).stdout
 
-/** Decides from the bytes. Git's own answer can be overridden by a .gitattributes in the agent's tree. */
-async function looksBinary(trustedGitDir: string, indexFile: string, path: string): Promise<boolean> {
-  const { stdout } = await exec("git", [`--git-dir=${trustedGitDir}`, "cat-file", "blob", `:${path}`], {
-    encoding: "buffer", maxBuffer: 64 * 1024 * 1024,
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_INDEX_FILE: indexFile },
+/**
+ * Decides from the bytes, like Git: a NUL in the first 8000 bytes. Git's own answer can be overridden by a
+ * .gitattributes in the agent's tree. Only the start is read, so a file of any size can be judged.
+ */
+function looksBinary(trustedGitDir: string, indexFile: string, path: string): Promise<boolean> {
+  return new Promise((resolveBinary, reject) => {
+    const child = spawn("git", [`--git-dir=${trustedGitDir}`, "cat-file", "blob", `:${path}`], {
+      stdio: ["ignore", "pipe", "ignore"],
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_INDEX_FILE: indexFile },
+    })
+    let seen = 0, binary = false, done = false
+    const finish = (value: boolean) => { if (!done) { done = true; resolveBinary(value) } }
+    child.stdout.on("data", (chunk: Buffer) => {
+      const head = chunk.subarray(0, Math.max(0, 8000 - seen))
+      seen += chunk.length
+      if (head.includes(0)) binary = true
+      if (binary || seen >= 8000) { finish(binary); child.kill("SIGKILL") }
+    })
+    child.on("error", (error) => { if (!done) { done = true; reject(error) } })
+    child.on("close", (code) => { if (!done && code !== 0) { done = true; reject(new Error(`git cat-file failed for ${path}`)) } else finish(binary) })
   })
-  return stdout.includes(0)
 }
 
 /** A repository nested in an agent's tree carries its own config, which Git could execute. */
@@ -210,25 +226,36 @@ function nestedGit(tree: string, dir = tree): string | null {
 // imported a module would otherwise be rejected for its binary .pyc files.
 const CACHE_EXCLUDES = ["__pycache__/**", "*.pyc", ".pytest_cache/**", ".mypy_cache/**", ".ruff_cache/**"].map((p) => `:(exclude,glob)**/${p}`)
 
-export interface Collected { patch: string; files: string[]; binaryFiles: string[]; rejected: string | null }
+/**
+ * `patch` holds the patch text only while it is small; `patchBytes` is its size either way, and the patch itself is
+ * always in the patch file. PERF-5: a 218 MB mod of textures made a buffered diff exceed its limit, and the work was lost.
+ */
+export interface Collected { patch: string; patchBytes: number; files: string[]; binaryFiles: string[]; rejected: string | null }
+
+/** Patches larger than this are not held in memory; they are applied from the patch file. */
+export const PATCH_IN_MEMORY = 16 * 1024 * 1024
 
 /**
  * Reads an agent's changes using a git directory and index the agent never had access to.
  * The agent's own .git is ignored entirely.
  */
-export async function collectPatch(trustedGitDir: string, tree: string, base: string, indexFile: string): Promise<Collected> {
+export async function collectPatch(trustedGitDir: string, tree: string, base: string, indexFile: string, patchFile: string): Promise<Collected> {
+  writeFileSync(patchFile, "", { mode: 0o600 })
   const nested = nestedGit(tree)
-  if (nested) return { patch: "", files: [], binaryFiles: [], rejected: `the agent created a nested git directory at ${nested}` }
+  if (nested) return { patch: "", patchBytes: 0, files: [], binaryFiles: [], rejected: `the agent created a nested git directory at ${nested}` }
   const at = [`--git-dir=${trustedGitDir}`, `--work-tree=${tree}`]
   const env = { GIT_INDEX_FILE: indexFile }
   await hostGit([...at, "read-tree", base], env)
   await hostGit([...at, "add", "-A", "--", ".", `:(exclude)${INPUT_DIR}`, ...CACHE_EXCLUDES], env)
-  const patch = await hostGit([...at, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", base], env)
+  // Written by Git straight to the file: a buffered diff has a size limit, and a patch has none.
+  await hostGit([...at, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", `--output=${patchFile}`, base], env)
+  const patchBytes = statSync(patchFile).size
+  const patch = patchBytes <= PATCH_IN_MEMORY ? readFileSync(patchFile, "utf8") : ""
   const names = async (filter: string) => (await hostGit([...at, "diff", "--cached", "--name-only", "-z", "--no-renames", filter, base], env)).split("\0").filter(Boolean)
   const files = await names("--diff-filter=ACDMRT")
   const binaryFiles: string[] = []
   for (const path of await names("--diff-filter=ACMRT")) if (await looksBinary(trustedGitDir, indexFile, path)) binaryFiles.push(path)
-  return { patch, files, binaryFiles, rejected: null }
+  return { patch, patchBytes, files, binaryFiles, rejected: null }
 }
 
 /** A standalone copy: nothing in it points back at the owner's repository. */
@@ -283,9 +310,9 @@ export function checkerCrashed(output: string, checkPaths: string[]): boolean {
 export function selectWinner(agents: AgentRun[]): { winner: AgentRun | null; reason: string } {
   if (agents.every((a) => a.verified === null))
     return { winner: null, reason: "no verify command, so no solution is auto-selected; review the patches" }
-  const passing = agents.filter((a) => a.verified === true && a.patch.length > 0 && !a.rejected)
+  const passing = agents.filter((a) => a.verified === true && a.patchBytes > 0 && !a.rejected)
   if (!passing.length) return { winner: null, reason: "no agent produced a patch that passes verification" }
-  passing.sort((a, b) => Number(a.touchedTests) - Number(b.touchedTests) || a.patch.length - b.patch.length)
+  passing.sort((a, b) => Number(a.touchedTests) - Number(b.touchedTests) || a.patchBytes - b.patchBytes)
   const winner = passing[0]!
   return { winner, reason: `${winner.actor} passed verification${winner.touchedTests ? " (it edited tests: review them)" : ""}` }
 }
@@ -393,7 +420,7 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
     // The plugin reports the clock to the agent, since a limit stated only in the prompt is not kept.
     Object.assign(env, { GODMODE_STARTED_MS: String(started), GODMODE_DEADLINE_MS: String(started + options.timeoutMs) })
     if (options.verifyOnly)
-      return { actor, worktree, exitCode: 0, timedOut: false, ...parseRunOutput(""), stderr: "", patch: "", files: [], binaryFiles: [], rejected: null, touchedTests: false, verified: null, verifyOutput: "", models: [], ledger: [] }
+      return { actor, worktree, exitCode: 0, timedOut: false, ...parseRunOutput(""), stderr: "", patch: "", patchBytes: 0, files: [], binaryFiles: [], rejected: null, touchedTests: false, verified: null, verifyOutput: "", models: [], ledger: [] }
     let profile: AgentProfile | null = null
     let result!: ProcessResult
     let lastErrors: string[] = []
@@ -461,25 +488,27 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
     const parsed = parseRunOutput(readFileSync(logFile, "utf8"))
     // Only the last model's errors describe how the agent ended; earlier ones were handed over.
     parsed.errors = lastErrors
-    return { actor, worktree, exitCode: result.code, timedOut: result.timedOut, ...parsed, stderr: result.stderr.slice(-2000), patch: "", files: [], binaryFiles: [], rejected: null, touchedTests: false, verified: null, verifyOutput: "", models, ledger }
+    return { actor, worktree, exitCode: result.code, timedOut: result.timedOut, ...parsed, stderr: result.stderr.slice(-2000), patch: "", patchBytes: 0, files: [], binaryFiles: [], rejected: null, touchedTests: false, verified: null, verifyOutput: "", models, ledger }
   }))
 
   for (const run of runs) {
     // One agent's unreadable or hostile tree must not abort the others.
-    Object.assign(run, await collectPatch(trusted, run.worktree, base, join(runDir, `${run.actor}.index`))
-      .catch((error): Collected => ({ patch: "", files: [], binaryFiles: [], rejected: `its changes could not be collected: ${String(error.message ?? error).slice(0, 300)}` })))
+    const patchFile = join(runDir, `${run.actor}.patch`)
+    Object.assign(run, await collectPatch(trusted, run.worktree, base, join(runDir, `${run.actor}.index`), patchFile)
+      .catch((error): Collected => {
+        writeFileSync(patchFile, "", { mode: 0o600 })
+        return { patch: "", patchBytes: 0, files: [], binaryFiles: [], rejected: `${COLLECT_FAILED}: ${String(error.message ?? error).slice(0, 300)}` }
+      }))
     if (!run.rejected && run.binaryFiles.length && !options.allowBinary)
       run.rejected = `the patch contains binary files: ${run.binaryFiles.slice(0, 5).join(", ")}`
     run.touchedTests = run.files.some((f) => TEST_PATH.test(f))
-    const patchFile = join(runDir, `${run.actor}.patch`)
-    writeFileSync(patchFile, run.patch, { mode: 0o600 })
     if (!options.verify) continue
     if (run.rejected) { run.verified = false; run.verifyOutput = run.rejected; continue }
     // A fresh copy with only the patch: nothing ignored or prebuilt by the agent can reach the checks.
     // One at a time: parallel test suites fight over ports and, on small machines, memory.
     const clean = join(runDir, `verify-${run.actor}`)
     await standaloneTree(trusted, clean, base)
-    if (run.patch) await hostGit(["-C", clean, "apply", "--whitespace=nowarn", patchFile])
+    if (run.patchBytes) await hostGit(["-C", clean, "apply", "--whitespace=nowarn", patchFile])
     const mounts = inputs.map((input) => ({ source: input.source, target: join(clean, INPUT_DIR, input.name) }))
     for (const mount of mounts) mkdirSync(mount.target, { recursive: true })
     const verifyEnv = scrubEnv(process.env)
@@ -494,10 +523,13 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
   return { runDir, agents: runs, ...selectWinner(runs) }
 }
 
-/** Removes the agent and verification copies; logs and patches stay. */
+/** A tree whose changes could not be read is the only copy of paid-for work, so cleanup keeps it. */
+export const COLLECT_FAILED = "its changes could not be collected"
+
+/** Removes the agent and verification copies; logs and patches stay, and so does a tree that could not be collected. */
 export async function cleanup(_repo: string, result: RoundResult): Promise<void> {
   for (const run of result.agents) {
-    forceRemove(run.worktree)
+    if (!run.rejected?.startsWith(COLLECT_FAILED)) forceRemove(run.worktree)
     forceRemove(join(result.runDir, `verify-${run.actor}`))
   }
   forceRemove(join(result.runDir, "trusted.git"))
