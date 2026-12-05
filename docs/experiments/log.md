@@ -555,3 +555,31 @@ Flash, under $0.01 in total).
   measurable: not passes, cost, steps or time. The ceiling limits what the pass-rate test can show (amendment noted
   before the runs); the efficiency measures, which had room, show no effect either. A harder suite is needed before
   any skill set, research or team effect can show on pass rate.
+
+## PERF-5 run 2 (2026-12-05, 01:33-03:29Z; harness 9160e76, check v4 + CHECK-3 + CHECK-4)
+- **Setup.** Same task as run 1, with the HARNESS-4 fix, `--allow-binary`, one round, research first. Cost at Go list
+  prices (Saturday, no peak factor): research $0.08, agent about $0.17 (230k new input, 22.7M cached, 113k output and
+  reasoning tokens), about $0.25 in all. The agent used the full 90-minute round and timed out; 58 of its 90 minutes
+  were spent waiting on benchmark jobs.
+- **Result: FAIL.** The harness collected the timed-out tree (2 files: a 25-line `settings.cfg` and notes) and checked it
+  once: FPS +8.3% (rounds +7.4%, +9.9%, +8.4%, +8.1%, +7.7%), memory +0.1%, data size +0.0%, SSIM 0.973. No goal
+  met, no guard broken; CHECK-3 stopped after the first failing check. The agent's own interleaved estimate was
+  +10.2%; the check's five rounds sit below it, so its estimate was optimistic by about 2 points.
+- **What the patch does.** Turns off shadow PCF filtering (the largest single lever, about +8%), silhouettes, smooth
+  line of sight, particles, sky and water effects, and enables framebuffer invalidation.
+- **Research brief.** Ranked same-resolution block-compressed re-encoding of PNG textures first, citing the upstream
+  A26 source tree (3.28 GB of PNG). The installed 0.27 build ships its textures already as DDS (8264 DDS members,
+  940 MB; 103 PNGs, 2 MB), which the agent found in its first minutes. The brief's top idea rested on an unchecked
+  premise about the installed data: the researcher read upstream sources, not the local install it could see.
+- **Beyond settings.** The agent measured which textures the scene loads (507 textures, 81 MB of 940 MB), profiled
+  the frame (render 7.2 ms, swap 3.1 ms of 14.8 ms), and screened lossless and palette PNG, per-texture downscales
+  and mip stripping for data size. Mip stripping was the largest saving that kept every image similar: 216 MB, 10.7%
+  of the total, half the 20% goal. It chose not to ship a partial saving. It found render scale below 1.0 unusable on
+  this driver (black frames with FSR, SSIM 0.92 with bilinear) and `fog=false` breaks scene detection.
+- **Reading.** CHECK-4 held: no unverifiable size saving was submitted. The ceiling with all optional effects off was
+  +59-76% FPS, so the scene is GPU-bound and settings alone fall short of +10% at SSIM 0.97 because the visual
+  budget is spent on the shadow change. The remaining routes to a pass are changes to what the GPU draws or reads,
+  not more switches.
+- **Harness notes.** (1) Research should check its premises against the local environment when it can see it;
+  logged as a research-prompt candidate, not changed here (a change to agent behaviour needs the owner's approval).
+  (2) A timed-out agent's tree is still checked, as intended.

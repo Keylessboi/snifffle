@@ -93,5 +93,7 @@ scripts.
 - TEAM-1 done (no reliable pass; single checks flip near the bar). CHECK-3 now requires two passing checks.
 - Suite 3 done: calibration 92% after the audit (near ceiling); EXP-012 shows no effect of Superpowers on passes,
   cost, steps or time. A harder suite is needed for pass-rate effects.
-- PERF-5: run 1 lost to a harness defect (HARNESS-4, fixed) and exposed check defect 8 (CHECK-4, fixed); re-run pending.
+- PERF-5: run 1 lost to a harness defect (HARNESS-4, fixed) and exposed check defect 8 (CHECK-4, fixed). Run 2 failed
+  at FPS +8.3%, SSIM 0.973; settings plateau near +8% at the visual bar, and the research brief rested on an
+  unchecked premise about the installed data (a research-prompt candidate).
 - Decide on venue and length (workshop paper vs arXiv report).
