@@ -509,3 +509,49 @@ Flash, under $0.01 in total).
   Added before any EXP-012 run: secondary paired outcomes per task, cost, steps and wall time (median of each arm's
   two runs, Wilcoxon signed-rank over the 24 tasks), and hidden-test failures per run. Budget cap raised from $1.50 to
   $3.00 (calibration cost $0.46 per arm-repeat; the harness allowance has room).
+
+## PERF-5 run 1: work lost to a harness defect (2026-12-04, 19:08-20:43Z; harness c97edf5)
+- **Check v4 smoke** (settings-only patch, one check): FPS +5.9%, memory -0.1%, data size +0.0%, SSIM 0.972, no goal
+  met -> FAIL as expected; the new measures ran end to end.
+- **Run.** Research ($0.09) then one round, 81 min, 159 steps. The brief ranked a deeper approach first: re-cooking the
+  game's texture cache at lower resolution, the only candidate it judged able to reach the data-size goal alone.
+  The agent built a 218 MB mod of 7454 re-encoded textures and measured data size -29.3% by its own count, committed it
+  in its tree and kept notes and tools. It reported halving only textures "the benchmark scene never loads".
+- **Harness defect (HARNESS-4).** The harness reads an agent's changes as one `git diff --binary` held in memory with a
+  64 MB limit. The patch (~270 MB) exceeded it; the error became a rejection kept only in memory, the run printed
+  "0 file(s) changed", and cleanup deleted the tree. 80 minutes of paid work were lost and no check ran.
+  Reproduced with a 60 MB file. Fix (7c49798): Git writes the patch straight to the patch file; patches over 16 MB
+  are applied from the file and not held in memory; binary detection reads only each file's first 8000 bytes; a tree
+  whose changes cannot be collected is kept; the rejection reason is stored in the run record and printed. Tests:
+  a 70 MB binary change is collected, verified and wins; an unreadable tree is rejected with its reason and kept.
+- **Check defect 8 (lead-owned), shown by this run.** The visual check sees one scene, so shrinking images that scene
+  never shows saved bytes the check could not see. Under check v4 the run's data-size saving would have counted in
+  full. Fixed by CHECK-4.
+
+## CHECK-4 Data-size savings count only where verified (2026-12-05)
+- **Rule.** A smaller replacement image counts only if it scores >= 0.97 SSIM against the original it replaces,
+  compared at the original's size (top mipmap level, all channels including alpha). When more than 200 images shrink,
+  200 draws weighted by bytes saved are compared (seeded by the mod's file list) and the share that pass scales the
+  image saving. A smaller replacement of any other kind (models, audio, text) is counted at the original's size, since
+  the check cannot judge it. Growth and new files count in full. The PERF-5 task text states the rule.
+- **Calibration of the metric** (six detailed 512x512 game textures): re-encoding at the same size scores >= 0.998;
+  DXT1 for textures whose alpha is unused scores >= 0.997; half resolution scores 0.08-0.72; a smooth UI gradient at half
+  resolution scores 0.999 and counts, which is correct (no visible loss).
+- **Tested** on a fake mod: three half-resolution detail textures and a shrunk XML file earn no credit, the halved
+  gradient does; the sampled estimate agrees.
+- **Why not more scenes.** More camera views would still miss assets no chosen view shows; comparing each replaced
+  file with its original does not depend on what a scene happens to load.
+
+## EXP-012 Result: baseline vs Superpowers on suite 3 (2026-12-04, 20:43Z - 2026-12-05, 01:15Z; harness c97edf5)
+- **Runs.** 96 (24 tasks x 2 arms x 2 repeats), interleaved by task with alternating order, $2.01 in total (cap $3).
+- **Primary.** Passes: baseline 45/48, Superpowers 46/48. One task differs (a-sheet-recalc: baseline 1/2, Superpowers
+  2/2); exact sign test p = 1. Failures: c-unit-convert in all four of its runs (both arms), a-sheet-recalc once
+  (baseline). Both are the tasks the calibration also failed, on tests the audit judged fair.
+- **Secondary** (paired per task, median of two runs, Wilcoxon signed-rank): cost $0.016 vs $0.017 per task (totals
+  $1.02 vs $0.98, +4%), p = 0.43; steps 19.5 vs 20.5, p = 0.74; wall time 128 s vs 136 s, p = 0.44.
+- **Did the skill set act?** At least one Superpowers skill was loaded in 18 of 48 runs (test-driven development in
+  16, systematic debugging in 3, verification before completion in 1); in 30 runs the agent ignored it.
+- **Conclusion.** On a suite this model already passes 92-96% of the time, the Superpowers skill set changed nothing
+  measurable: not passes, cost, steps or time. The ceiling limits what the pass-rate test can show (amendment noted
+  before the runs); the efficiency measures, which had room, show no effect either. A harder suite is needed before
+  any skill set, research or team effect can show on pass rate.

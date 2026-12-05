@@ -50,9 +50,10 @@ did not.
    and its check (PERF-CHECK, CHECK-2, check v3/v4); paired, interleaved measurement; transcript audits by independent
    reviewers with lead spot-checks.
 5. **Results.**
-   - 5.1 Check defects and the check-checker (EXP-001, EXP-004, CHECK-2, defect 7).
-   - 5.2 Suite results: v1 vs v2 (visible tests), suite 3 baseline (*pending*), Superpowers skill set vs none
-     (SKILLS-1, *pending*), research first and high effort (EXP-009/010, *pending on suite 3*).
+   - 5.1 Check defects and the check-checker (EXP-001, EXP-004, CHECK-2, defects 7-8, CHECK-3, CHECK-4).
+   - 5.2 Suite results: v1 vs v2 (visible tests), suite 3 baseline (92-96%, near ceiling), Superpowers skill set vs
+     none (EXP-012: no measurable effect; skills loaded in 18 of 48 runs), research first and high effort (EXP-009/010,
+     *pending on a harder suite*).
    - 5.3 Open-ended optimisation: PERF-1 to PERF-4 as a sequence of harness fixes (table: run, change, outcome, cost,
      wall-time split); TEAM-1 solo vs lead with helpers (*pending*); PERF-5 with frame rate, memory and data size
      (*pending*).
@@ -90,6 +91,7 @@ scripts.
 ## Open before writing
 
 - TEAM-1 done (no reliable pass; single checks flip near the bar). CHECK-3 now requires two passing checks.
-- Suite 3 calibration and failure audit, then EXP-012 baseline and SKILLS-1.
-- PERF-5 on the combined frame-rate, memory and size check.
+- Suite 3 done: calibration 92% after the audit (near ceiling); EXP-012 shows no effect of Superpowers on passes,
+  cost, steps or time. A harder suite is needed for pass-rate effects.
+- PERF-5: run 1 lost to a harness defect (HARNESS-4, fixed) and exposed check defect 8 (CHECK-4, fixed); re-run pending.
 - Decide on venue and length (workshop paper vs arXiv report).
