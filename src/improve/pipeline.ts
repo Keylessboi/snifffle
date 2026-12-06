@@ -12,6 +12,7 @@ import type { Finding } from "./notice.ts"
 import { improveDir, loadState, saveState } from "./state.ts"
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
+const HARNESS_ROOT = ROOT
 
 export interface Exec { (cmd: string, args: string[], opts?: { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv }): Promise<{ code: number; stdout: string; stderr: string }> }
 export const realExec: Exec = (cmd, args, opts = {}) => new Promise((done) => {
@@ -129,11 +130,12 @@ function merge(base: Record<string, any>, over: Record<string, any>): Record<str
   return out
 }
 
-export interface RunOptions { finding: Finding; exec?: Exec; log?: (line: string) => void; now?: number; tasks?: number }
+export interface RunOptions { finding: Finding; exec?: Exec; log?: (line: string) => void; now?: number; tasks?: number; root?: string }
 
 /** Research, build, test, then record a proposal for the owner. Returns the proposal or why it stopped. */
 export async function runImprove(options: RunOptions): Promise<Proposal | string> {
   const { finding } = options
+  const ROOT = options.root ?? HARNESS_ROOT
   const exec = options.exec ?? realExec
   const log = options.log ?? ((line: string) => console.log(line))
   const stamp = new Date(options.now ?? Date.now()).toISOString().replace(/[:.]/g, "-")
@@ -169,8 +171,9 @@ export async function runImprove(options: RunOptions): Promise<Proposal | string
   setStatus("building")
   const build = await cli(ROOT, ["solve", buildTask(finding), "--repo", repo, "--verify", VERIFY,
     "--allow-shell", "--rounds", "2", "--apply", "--no-research", "--input", input])
-  const status = await exec("git", ["-C", repo, "status", "--porcelain"])
-  const files = status.stdout.split("\n").filter(Boolean).map((l) => l.slice(3).trim())
+  // Every file, not just new folders; a rename counts as its new path.
+  const status = await exec("git", ["-C", repo, "status", "--porcelain", "--untracked-files=all"])
+  const files = status.stdout.split("\n").filter(Boolean).map((l) => l.slice(3).trim().replace(/^.* -> /, ""))
   if (!files.length) return fail(`the agent produced no verified change (${build.stdout.slice(-300)})`)
   const diff = await exec("git", ["-C", repo, "diff", "--numstat", "--", "test"])
   const weakened = diff.stdout.split("\n").filter(Boolean).filter((l) => { const [add, del] = l.split("\t"); return Number(del) > Number(add) }).map((l) => l.split("\t")[2]!)
@@ -201,7 +204,8 @@ export async function runImprove(options: RunOptions): Promise<Proposal | string
     const base = `IMPROVE-${finding.id}-${stamp}-base`
     const cand = `IMPROVE-${finding.id}-${stamp}-cand`
     await cli(ROOT, ["trial", "--tasks", join(suite, "tasks.json"), "--model", model, "--repeats", "1", "--allow-shell", "--label", base, ...arm(pressure)])
-    const candFiles = manifest.profileFiles?.length ? manifest.profileFiles.map((f) => resolve(repo, f)) : pressure
+    // Both arms run under the same context pressure; the fix's own profile files come on top.
+    const candFiles = [...pressure, ...(manifest.profileFiles ?? []).map((f) => resolve(repo, f))]
     await cli(repo, ["trial", "--tasks", join(suite, "tasks.json"), "--model", model, "--repeats", "1", "--allow-shell", "--label", cand, ...arm(candFiles)])
     const v = verdict(armResult(base), armResult(cand))
     result = v.why

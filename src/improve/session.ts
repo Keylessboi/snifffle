@@ -5,7 +5,7 @@ import { appendFileSync, mkdirSync, openSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { stateDir } from "../shared/paths.ts"
-import { shellReads, type Finding, type TraceLine } from "./notice.ts"
+import { frustrationHits, shellReads, toolLabel, type Finding, type TraceLine } from "./notice.ts"
 import { carryOut, latestProposal, type Proposal } from "./pipeline.ts"
 import { improveDir, loadState, pending, recordAnswer, saveState, type Answer } from "./state.ts"
 
@@ -16,6 +16,9 @@ const WAIT_SECONDS = 120
 
 export class SessionTracer {
   private dir: string
+  /** Model text already scanned, per session: every request repeats the history, and each remark counts once. */
+  private seen = new Map<string, Set<string>>()
+  private lastTool = new Map<string, string>()
   constructor(root = stateDir()) {
     this.dir = join(root, "sessions")
   }
@@ -32,11 +35,35 @@ export class SessionTracer {
     let chars = 0
     for (const m of messages) chars += JSON.stringify(m)?.length ?? 0
     this.write(sessionID, { at: Date.now(), kind: "request", tokens: Math.round(chars / 3) })
+    if (sessionID) this.scanFrustration(sessionID, messages)
+  }
+
+  /** Counts frustration in assistant text and reasoning not seen before. Only the count is kept, never the text. */
+  private scanFrustration(sessionID: string, messages: readonly unknown[]): void {
+    let seen = this.seen.get(sessionID)
+    if (!seen) this.seen.set(sessionID, (seen = new Set()))
+    let hits = 0
+    for (const m of messages) {
+      const msg = m as { role?: string; content?: unknown }
+      if (msg?.role !== "assistant") continue
+      const parts = typeof msg.content === "string" ? [{ type: "text", text: msg.content }] : Array.isArray(msg.content) ? msg.content : []
+      for (const p of parts as { type?: string; text?: unknown }[]) {
+        if ((p?.type !== "text" && p?.type !== "reasoning") || typeof p.text !== "string" || !p.text) continue
+        const key = `${p.text.length}:${p.text.slice(0, 120)}:${p.text.slice(-60)}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        hits += frustrationHits(p.text)
+      }
+    }
+    if (seen.size > 20_000) seen.clear()
+    const near = this.lastTool.get(sessionID)
+    if (hits) this.write(sessionID, { at: Date.now(), kind: "frustration", hits, ...(near ? { near } : {}) })
   }
 
   tool(sessionID: string | undefined, tool: string, input: Record<string, unknown> | undefined, seconds?: number): void {
     const at = Date.now()
     const wait = tool === "shell" && seconds !== undefined && seconds >= WAIT_SECONDS
+    if (sessionID) this.lastTool.set(sessionID, toolLabel(tool, input))
     if (tool === "read" && typeof input?.path === "string") this.write(sessionID, { at, kind: "tool", tool, path: input.path })
     else if ((tool === "shell" || tool === "bash") && typeof input?.command === "string") {
       const paths = shellReads(input.command)

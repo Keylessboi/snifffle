@@ -60,7 +60,7 @@ export function collectTraces(root = stateDir()): SessionTrace[] {
   const traces: SessionTrace[] = []
   const load = (path: string, parse: (text: string) => SessionTrace) => {
     let key: string
-    try { const st = statSync(path); key = `${st.size}:${st.mtimeMs}` } catch { return }
+    try { const st = statSync(path); key = `v2:${st.size}:${st.mtimeMs}` } catch { return }
     const hit = cache[path]
     const trace = hit && hit.key === key ? hit.trace : parse(readFileSync(path, "utf8"))
     next[path] = { key, trace }

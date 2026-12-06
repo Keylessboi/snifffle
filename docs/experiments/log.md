@@ -734,3 +734,19 @@ Flash, under $0.01 in total).
   better, with no fewer full passes, at 20% or more less cost; or 5+ points better at no more than twice the cost.
 - **Prediction.** Same scores; B 40-60% cheaper and with fewer steps than A, from the smoke runs. C cheapest per
   step but with larger requests; its score is the ceiling.
+
+### HARNESS-7: frustration as a trigger, and a pipeline fix (2026-12-06)
+
+The owner suggested a third trigger for the self-improvement loop: frustrated phrases recurring in the model's own
+reasoning. Added as the `frustrated-repeats` finding. A session counts at 3 or more phrases, and it takes 2 sessions.
+Only counts and the tool in use are stored.
+
+Check on existing data: of 379 `gm` agent logs, none record reasoning text (OpenCode's run output keeps only its token
+count, and 7,567 steps used reasoning), and the visible text has no real hits. A first, unbounded pattern matched "ugh"
+84 times, all inside words such as "through" and "enough"; the patterns now use word boundaries. So the finding will
+come from interactive sessions, where the plugin sees reasoning parts in the history. It is untested on real sessions.
+
+While reviewing the pipeline before its first end-to-end run, found that a fix shipping its own profile files ran its
+experiment arm without the 32K context limit, against a limited baseline. Both arms now share the limit. Added a test
+that drives the pipeline with a fake command runner.
+

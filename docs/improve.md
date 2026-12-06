@@ -13,12 +13,14 @@ anything leaves your machine or changes your setup.
 
 ## 1. Notice
 
-Detectors read what the tools recorded: token counts, tool calls and timings, never a model's own account of itself
-(`src/improve/notice.ts`). Sources:
+Detectors read what the tools recorded: token counts, tool calls and timings (`src/improve/notice.ts`). The one
+exception is frustration in the model's own reasoning; it only decides whether to ask you, and a fix is still judged by
+tests. Sources:
 
 - the event logs of agents in `gm solve` and `gm trial` runs;
 - a small trace the plugin keeps for each of your own OpenCode sessions (`<state>/sessions/<id>.jsonl`): request
-  sizes, which files were read, long waits, compactions. No message text is stored.
+  sizes, which files were read, long waits, compactions, and how many frustrated phrases the model's reasoning or
+  replies contained (with the tool in use at the time). No message text is stored, only counts.
 
 Only the last 14 days count. Current detectors:
 
@@ -26,6 +28,11 @@ Only the last 14 days count. Current detectors:
 | --- | --- |
 | Forgetting in long sessions | two or more sessions over 100K tokens (or compacted) that re-read files 30 or more steps after their last read, or re-read the task's own instructions |
 | Waiting on long jobs | two or more sessions of 30+ minutes that spent a third or more of their time blocked on builds or benchmarks |
+| Running into the same trouble | two or more sessions where the model's reasoning sounded frustrated three or more times ("why does this keep failing", "same error again", "ugh", and Chinese equivalents, since DeepSeek often reasons in Chinese) |
+
+The frustration phrases leave out ordinary words like "stuck" or "doesn't work", which come up in calm reasoning about
+any bug, and the harness's own questions are checked not to contain any phrase, so asking cannot set it off again.
+`gm` run logs keep only the visible text, not the reasoning, so this finding mostly comes from your own sessions.
 
 ## 2. Ask
 

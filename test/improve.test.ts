@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
-import { lateRereads, notice, shellReads, traceFromAgentLog, traceFromSessionLog, type SessionTrace } from "../src/improve/notice.ts"
+import { frustrationHits, lateRereads, notice, shellReads, toolLabel, traceFromAgentLog, traceFromSessionLog, type SessionTrace } from "../src/improve/notice.ts"
+import { runImprove, type Exec } from "../src/improve/pipeline.ts"
 import { Asker, askNote, lastUserText, SessionTracer, userSaid } from "../src/improve/session.ts"
 import { loadState, pending, recordAnswer, shouldAsk } from "../src/improve/state.ts"
 
@@ -159,4 +160,84 @@ test("pipeline: the manifest needs a summary and a scope, and arm files stay ins
   assert.deepEqual(readManifest(repo), { summary: "x", scope: "universal", enable: { a: 1 } })
   const [f] = notice([forgetful("a"), forgetful("b")], NOW)
   assert.match(buildTask(f!), /off by default[\s\S]*IMPROVE\.json/)
+})
+
+test("frustration phrases count in English and Chinese, not words that merely contain them", () => {
+  assert.equal(frustrationHits("Ugh. Why does this keep failing? Same error again."), 3)
+  assert.equal(frustrationHits("Read it through, that is enough. This approach doesn't work because the index is stale."), 0)
+  assert.equal(frustrationHits("为什么又报错？还是不行。"), 2)
+  assert.equal(toolLabel("shell", { command: "cd /w && npm test -- --watch" }), "npm (shell)")
+  assert.equal(toolLabel("edit", { path: "a.ts" }), "edit")
+})
+
+test("the harness's own questions do not count as frustration", () => {
+  const frustratedTrace = (id: string) => trace(id, { frustration: [{ step: 3, hits: 4, near: "npm (shell)" }] })
+  const all = notice([forgetful("a"), forgetful("b"), frustratedTrace("c"), frustratedTrace("d"),
+    trace("e", { wallSeconds: 7200, waitSeconds: 4000 }), trace("f", { wallSeconds: 7200, waitSeconds: 4000 })], NOW)
+  assert.equal(all.length, 3)
+  for (const f of all) assert.equal(frustrationHits(f.question), 0, f.id)
+  const fr = all.find((f) => f.id === "frustrated-repeats")!
+  assert.match(fr.question, /mostly around npm \(shell\)/)
+  assert.equal(notice([frustratedTrace("c"), trace("d", { frustration: [{ step: 1, hits: 2 }] })], NOW).some((f) => f.id === "frustrated-repeats"), false)
+})
+
+test("the tracer counts each frustrated remark once, keeps no text, and notes the tool in use", () => {
+  const root = tmp()
+  const tracer = new SessionTracer(root)
+  const history = [
+    { role: "user", content: [{ type: "text", text: "fix the build" }] },
+    { role: "assistant", content: [{ type: "reasoning", text: "Ugh, the same error again." }, { type: "text", text: "Trying once more." }] },
+  ]
+  tracer.tool("s1", "shell", { command: "npm run build" }, 5)
+  tracer.request("s1", history)
+  tracer.request("s1", [...history, { role: "assistant", content: [{ type: "reasoning", text: "Why does this keep happening?" }] }])
+  const log = readFileSync(join(root, "sessions", "s1.jsonl"), "utf8")
+  assert.doesNotMatch(log, /Ugh|keep happening/)
+  const t = traceFromSessionLog("s1", log)
+  assert.deepEqual(t.frustration?.map((f) => [f.hits, f.near]), [[2, "npm (shell)"], [1, "npm (shell)"]])
+})
+
+test("agent logs count frustration in text and reasoning parts", () => {
+  const lines = [
+    { type: "tool_use", timestamp: 1, part: { tool: "bash", state: { input: { command: "pytest -q" } } } },
+    { type: "reasoning", timestamp: 2, part: { type: "reasoning", text: "Still failing. Ugh." } },
+    { type: "step_finish", timestamp: 3, part: { tokens: { input: 10 } } },
+  ].map((l) => JSON.stringify(l)).join("\n")
+  assert.deepEqual(traceFromAgentLog("r", lines).frustration, [{ step: 0, hits: 2, near: "pytest (shell)" }])
+})
+
+test("the pipeline runs both arms under the same context pressure, and the fix's profile files on top", async () => {
+  const root = tmp()
+  const state = tmp()
+  const saved = process.env.GODMODE_STATE_DIR
+  process.env.GODMODE_STATE_DIR = state
+  try {
+    for (const d of ["bench/longctx/arms/auto32k", "src", "config"]) mkdirSync(join(root, d), { recursive: true })
+    writeFileSync(join(root, "bench/longctx/arms/auto32k/budget.merge.json"), "{}")
+    const calls: string[][] = []
+    const exec: Exec = async (cmd, args) => {
+      calls.push([cmd, ...args])
+      if (cmd === "git" && args[0] === "clone") {
+        const repo = args.at(-1)!
+        mkdirSync(join(repo, "config"), { recursive: true })
+        writeFileSync(join(repo, "IMPROVE.json"), JSON.stringify({ summary: "Keeps rules.", scope: "universal", enable: { x: { on: true } }, profileFiles: ["extra/notes.json"] }))
+      }
+      if (cmd === "git" && args.includes("status")) return { code: 0, stdout: "?? IMPROVE.json\n?? src/context/notes.ts\n M src/plugin/index.ts\n", stderr: "" }
+      return { code: 0, stdout: "", stderr: "" }
+    }
+    const finding = notice([forgetful("a"), forgetful("b")], NOW)[0]!
+    const out = await runImprove({ finding, exec, root, log: () => {}, now: NOW, tasks: 2 })
+    assert.match(String(out), /tested, not adopted/)
+    const trials = calls.filter((c) => c.includes("trial"))
+    assert.equal(trials.length, 2)
+    const files = (c: string[]) => c.flatMap((a, i) => (c[i - 1] === "--profile-file" ? [a.replace(/^.*\//, "")] : []))
+    assert.deepEqual(files(trials[0]!), ["budget.merge.json"])
+    assert.deepEqual(files(trials[1]!), ["budget.merge.json", "notes.json"])
+    assert.ok(trials[0]![1]!.startsWith(root) && !trials[1]![1]!.startsWith(join(root, "src")), "base arm uses the current harness, candidate the copy")
+    const repo = calls.find((c) => c[1] === "clone")!.at(-1)!
+    assert.deepEqual(JSON.parse(readFileSync(join(repo, "config", "local.json"), "utf8")), { x: { on: true } })
+  } finally {
+    if (saved === undefined) delete process.env.GODMODE_STATE_DIR
+    else process.env.GODMODE_STATE_DIR = saved
+  }
 })
