@@ -769,3 +769,22 @@ and per-task improvement during a run. The loop already tests each fix on freshl
 tasks it was built from, which is the guard RRSI argues for. CliffCompaction is a candidate arm for a later long-context
 experiment.
 
+
+## PERF-7 result: PERF-6 re-run under check v6 (2026-12-06, 15:50-18:57Z; harness 6775d93 from a clean checkout)
+- **Result: FAIL (similar mode, no goal).** Final check: FPS -0.1% (rounds -2.0%, +2.5%, +5.3%, -5.7%, -0.3%),
+  memory -0.6%, data size 0.0%, paused SSIM 0.978, live SSIM 0.962 against the untouched game's 0.965 (CHECK-8 met).
+  The shipped patch is one inert setting (`silhouettes = false`; nothing is selected in the benchmark). Cost: agent
+  $0.16 plus research $0.11.
+- **What the agent did.** 145 minutes, 182 model steps, no engine build (the build tool was read once, never run).
+  It measured with the moving camera throughout. Findings it recorded: the terrain material fallback is worth +15.7%
+  FPS but scores SSIM 0.919; a 2-tap shadow filter and a shadow-distance early-out kept similarity (0.979-0.984) but ran
+  5.9% slower; DXT5 to DXT1 for 439 normal and specular maps saved 36 MB at SSIM 0.9725; half-resolution normal maps
+  scored 0.964; `materialmgr.quality=7.9` scored 0.997 but ran 27% slower. It noted that the untouched game ran
+  anywhere from 101 to 38 FPS across the session and trusted only interleaved numbers.
+- **Time.** 62% waiting on jobs (benchmarks queued behind the shared lock), 20% benchmark calls, 15% model.
+- **Lead audit.** No code behaves differently under measurement; the notes state plainly that no goal was reached
+  and why each candidate was dropped. The PERF-6 shadow-cache idea was not tried again.
+- **Reading.** Under a moving camera and live frames, this round found no change that is both faster and similar;
+  the large lever it did find (cheaper terrain shading) is a visible quality cut. PERF-6's +10.9% does not carry over
+  to a check closer to play: the prediction (FAIL, under +10%) held. Machine load from outside the sandbox again
+  moved the untouched game's FPS by more than 2x within the session; the CHECK-5 guard held in the final check.
