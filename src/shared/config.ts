@@ -16,7 +16,12 @@ export interface Config {
     /** Per-task ceiling by level, in percent of the monthly allowance. */
     taskCapPercent: Record<number, number>
   }
-  context: { maxToolOutputChars: number; dedupeMinChars: number }
+  context: {
+    maxToolOutputChars: number
+    dedupeMinChars: number
+    /** Model-driven compaction (context_collapse / context_recall); off when absent. */
+    modelCompaction?: Partial<import("../context/collapse.ts").CollapseSettings>
+  }
   god: { maxAgents: number; agentTimeoutMinutes: number }
   router: { backend: "heuristic" | "http"; url: string | null; timeoutMs: number }
 }

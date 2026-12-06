@@ -58,3 +58,13 @@ test("home extras are copied into the profile's home folder", () => {
   addExtras(dir, { home: [src] }, home)
   assert.ok(existsSync(join(home, ".omo", "omo.jsonc")))
 })
+
+test("a *.merge.json profile file is merged into opencode.jsonc instead of replacing it", () => {
+  const dir = configDir()
+  const arm = join(mkdtempSync(join(tmpdir(), "gm-arm-")), "limit.merge.json")
+  writeFileSync(arm, JSON.stringify({ compaction: { auto: true }, provider: { "opencode-go": { models: { m: { limit: { context: 65536 } } } } } }))
+  addExtras(dir, { files: [arm] })
+  const config = JSON.parse(readFileSync(join(dir, "opencode", "opencode.jsonc"), "utf8"))
+  assert.deepEqual(config, { websearch: false, compaction: { auto: true }, provider: { "opencode-go": { models: { m: { limit: { context: 65536 } } } } } })
+  assert.ok(!existsSync(join(dir, "opencode", "limit.merge.json")))
+})

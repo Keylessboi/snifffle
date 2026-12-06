@@ -1,22 +1,39 @@
 // OpenCode V2 plugin. Types are structural so the project keeps zero runtime dependencies;
 // the shapes follow @opencode/plugin 2.4.3.
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { openBoard, type Board } from "../board/index.ts"
 import { openBudget } from "../budget/index.ts"
 import { capToolOutput, dedupeToolResults } from "../context/index.ts"
+import { applyCollapses, collapse, COLLAPSE_TOOL_DESCRIPTION, DEFAULT_COLLAPSE, newCollapseState, recall, RECALL_TOOL_DESCRIPTION, usageNote, type CollapseSettings, type CollapseState } from "../context/collapse.ts"
 import { openRotation } from "../rotation/index.ts"
 import { loadConfig } from "../shared/config.ts"
 import { stateDir } from "../shared/paths.ts"
 import { modelKey, type ModelRef, type ProviderID } from "../shared/types.ts"
 import { chooseDefault, guardRequest, guardTaskCap, resolveModel, retryDecision, type Deps } from "./policy.ts"
 import { boardTools } from "./board-tools.ts"
+import { Asker, lastUserText, SessionTracer } from "../improve/session.ts"
 import { clampShellTimeout, clockFromEnv, clockNote, idleNote } from "./clock.ts"
+
+/**
+ * Model-driven compaction is off unless config.context.modelCompaction is set, or an experiment arm puts
+ * godmode-context.json ({"modelCompaction": {...}}) in the agent profile's OpenCode config folder.
+ */
+function collapseSettings(fromConfig: Partial<CollapseSettings> | undefined): CollapseSettings | null {
+  let chosen = fromConfig
+  const file = process.env.XDG_CONFIG_HOME ? join(process.env.XDG_CONFIG_HOME, "opencode", "godmode-context.json") : ""
+  if (!chosen && file && existsSync(file)) chosen = (JSON.parse(readFileSync(file, "utf8")) as { modelCompaction?: Partial<CollapseSettings> }).modelCompaction
+  if (!chosen) return null
+  const settings = { ...DEFAULT_COLLAPSE, ...chosen }
+  if (!(settings.budgetTokens >= 4096)) throw new Error("modelCompaction.budgetTokens must be at least 4096")
+  return settings
+}
 
 /** One shell call may block the agent this long; longer commands continue in the background (PERF-1: 10–13 min blocks). */
 const MAX_SHELL_MS = 5 * 60_000
 
 /** Output of these is code the agent asked for by range, or instructions; cutting it would hide what matters. */
-const NEVER_CAP = new Set(["read", "skill"])
+const NEVER_CAP = new Set(["read", "skill", "context_recall"])
 const DIGEST_CHARS = 3000
 const asRef = (m: { providerID: string; id: string }): ModelRef => ({ providerID: m.providerID as ProviderID, id: m.id })
 
@@ -48,6 +65,20 @@ async function setup(ctx: any) {
   const actor = process.env.GODMODE_ACTOR
   const board: Board | null = process.env.GODMODE_BOARD && actor ? openBoard(process.env.GODMODE_BOARD) : null
   const digestSeq = new Map<string, number>()
+  const compaction = collapseSettings(config.context.modelCompaction)
+  const collapseStates = new Map<string, CollapseState>()
+  let lastContextSession = ""
+  // Self-improvement: every session leaves a small trace; only interactive sessions (not agents of gm runs) ask.
+  const tracer = new SessionTracer()
+  const interactive = !process.env.GODMODE_DEADLINE_MS && !process.env.GODMODE_ACTOR && process.env.GODMODE_IMPROVE_UNATTENDED !== "1"
+  const asker = interactive ? new Asker() : null
+  const userTexts = new Map<string, string | undefined>()
+  const collapseState = (sessionID: string | undefined) => {
+    const id = sessionID ?? lastContextSession
+    let state = collapseStates.get(id)
+    if (!state) { state = newCollapseState(); collapseStates.set(id, state) }
+    return state
+  }
 
   // A first run has no catalog, so wait briefly; later runs use the cache and refresh behind the scenes.
   const refreshed = rotation.refresh().catch((error) => warn("catalog refresh", error))
@@ -115,6 +146,7 @@ async function setup(ctx: any) {
 
   // Runs on every request: the rewrite is deterministic, so the cached prefix stays byte-identical.
   await ctx.session.hook("context", (event: any) => {
+    lastContextSession = event.sessionID ?? lastContextSession
     try {
       const original = event.messages
       const { messages } = dedupeToolResults(original, { minChars: config.context.dedupeMinChars })
@@ -123,6 +155,28 @@ async function setup(ctx: any) {
         // Keep the prototype in case OpenCode's messages are class instances.
         : Object.assign(Object.create(Object.getPrototypeOf(original[i])), message))
     } catch (error) { warn("dedupe", error) }
+    try {
+      if (asker && event.sessionID) userTexts.set(event.sessionID, lastUserText(event.messages))
+      if (asker && event.sessionID && Array.isArray(event.system)) {
+        const note = asker.noteFor(event.sessionID)
+        // The same text on every request of the session, so the cached prefix holds.
+        if (note) event.system.push(note)
+      }
+    } catch (error) { warn("improve", error) }
+    if (compaction) {
+      // Runs after dedupe so tags and collapses are computed over the same messages every request.
+      try {
+        const state = collapseState(event.sessionID)
+        const automatic = state.collapses.filter((c) => c.automatic).length
+        event.messages = applyCollapses(event.messages, state, compaction)
+        const added = state.collapses.filter((c) => c.automatic).length - automatic
+        if (added > 0) {
+          warn("collapse", new Error(`budget reached at ${state.lastTokens} tokens; dropped ${added} oldest stretch(es)`))
+          tracer.compaction(event.sessionID)
+        }
+      } catch (error) { warn("collapse", error) }
+    }
+    tracer.request(event.sessionID, event.messages)
   })
 
   const clock = clockFromEnv(process.env)
@@ -139,7 +193,14 @@ async function setup(ctx: any) {
     } catch (error) { warn("shell timeout", error) }
   })
 
+  await ctx.session.hook("compaction", (event: any) => { tracer.compaction(event?.sessionID) })
+
   await ctx.tool.hook("execute.after", (event: any) => {
+    try {
+      const started = shellStarted.get(event.callID ?? event.sessionID)
+      tracer.tool(event.sessionID, event.tool, event.input ?? (started ? { command: started.command } : undefined),
+        started ? (Date.now() - started.at) / 1000 : undefined)
+    } catch (error) { warn("trace", error) }
     if (event.status !== "completed") return
     try {
       let content = typeof event.result.content === "string" ? [{ type: "text", text: event.result.content }] : [...(event.result.content ?? [])]
@@ -165,6 +226,11 @@ async function setup(ctx: any) {
           return capped.truncated ? { ...part, text: capped.text } : part
         })
       }
+      if (compaction) {
+        // Written once into a new tool result, so the cached prefix keeps the same bytes.
+        const note = usageNote(collapseState(event.sessionID), compaction)
+        if (note) { content.push({ type: "text", text: note }); changed = true }
+      }
       if (board) {
         // Peer findings ride on a new tool result, appended to history, so no earlier bytes change.
         const digest = board.digest(digestSeq.get(event.sessionID) ?? 0, DIGEST_CHARS, actor)
@@ -188,6 +254,29 @@ async function setup(ctx: any) {
       },
     })
     if (board) for (const tool of boardTools(board, actor!)) editor.add(tool)
+    if (asker) editor.add({
+      name: "gm_improve_answer",
+      description: "Record the user's answer to a question the God Mode harness asked them about improving itself. Only for that question, with the user's own answer.",
+      input: { type: "object", properties: { finding: { type: "string" }, answer: { type: "string", enum: ["yes", "no", "later", "never"] } }, required: ["finding", "answer"], additionalProperties: false },
+      options: { codemode: false },
+      execute: async (input: any, ctx: any) => ({ content: await asker.answer(String(input.finding), input.answer, userTexts.get(ctx?.sessionID ?? lastContextSession)) }),
+    })
+    if (compaction) {
+      editor.add({
+        name: "context_collapse",
+        description: COLLAPSE_TOOL_DESCRIPTION,
+        input: { type: "object", properties: { from: { type: "integer" }, to: { type: "integer" }, summary: { type: "string" } }, required: ["from", "to", "summary"], additionalProperties: false },
+        options: { codemode: false },
+        execute: async (input: any, ctx: any) => ({ content: collapse(collapseState(ctx?.sessionID), Number(input.from), Number(input.to), String(input.summary ?? "")).message }),
+      })
+      editor.add({
+        name: "context_recall",
+        description: RECALL_TOOL_DESCRIPTION,
+        input: { type: "object", properties: { tag: { type: "string" } }, required: ["tag"], additionalProperties: false },
+        options: { codemode: false },
+        execute: async (input: any, ctx: any) => ({ content: recall(collapseState(ctx?.sessionID), String(input.tag ?? ""), compaction) }),
+      })
+    }
   })
 
   // Token ledger. step.started names the model; step.ended carries the counts.

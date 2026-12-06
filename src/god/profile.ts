@@ -44,6 +44,14 @@ export function checkExtras(extras: ProfileExtras): void {
   for (const dir of extras.home ?? []) if (!existsSync(dir)) throw new Error(`home folder ${dir} not found`)
 }
 
+type Json = Record<string, unknown>
+const isJsonObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v)
+function mergeJson(base: Json, over: Json): Json {
+  const out: Json = { ...base }
+  for (const [k, v] of Object.entries(over)) out[k] = isJsonObj(v) && isJsonObj(out[k]) ? mergeJson(out[k] as Json, v) : v
+  return out
+}
+
 /** Adds an experiment's skills, plugins and settings files to a built profile. */
 export function addExtras(configDir: string, extras: ProfileExtras, homeDir?: string): void {
   checkExtras(extras)
@@ -57,7 +65,15 @@ export function addExtras(configDir: string, extras: ProfileExtras, homeDir?: st
     if (existsSync(target)) throw new Error(`extra skill "${entry.name}" clashes with an installed skill`)
     cpSync(resolve(dir, entry.name), target, { recursive: true, dereference: true })
   }
-  for (const file of extras.files ?? []) cpSync(resolve(file), join(opencode, basename(file)), { dereference: true })
+  for (const file of extras.files ?? []) {
+    // A file named *.merge.json is merged into the profile's opencode.jsonc (an arm's model limit or compaction
+    // setting) instead of replacing it, so the harness's own settings stay.
+    if (basename(file).endsWith(".merge.json")) {
+      const path = join(opencode, "opencode.jsonc")
+      const merged = mergeJson(JSON.parse(readFileSync(path, "utf8")), JSON.parse(readFileSync(file, "utf8")))
+      writeFileSync(path, JSON.stringify(merged, null, 2))
+    } else cpSync(resolve(file), join(opencode, basename(file)), { dereference: true })
+  }
   if (extras.plugins?.length) {
     const plugins = extras.plugins.map((spec) => {
       if (PINNED.test(spec)) return spec

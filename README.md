@@ -23,6 +23,8 @@ DeepSeek V4.1 Flash does the main coding through OpenCode Go. Free models take o
 | Adaptive escalation, 13 on-demand skills, safe OpenCode updates | tests (escalation); `gm update` has not yet had a newer release to upgrade to |
 | Checker preflight and fixed-model trials | tests with a fake launcher: a bad check stops `solve` before any model call; a trial never escalates or applies patches |
 | Read-only research before building | tests with a fake launcher: sourced brief saved and quoted to workers, free helper or low-effort paid model; limit never blocks the build |
+| Self-improvement: notices recurring trouble in your sessions, asks you, then researches, builds and tests an opt-in fix and asks again before a PR or a local change ([improve](docs/improve.md)) | tests; detectors run on this project's own logs (forgetting in 9 long sessions, waiting in 11). The full loop has not yet carried a fix through to a PR |
+| Model-driven compaction (off by default): the model collapses finished stretches of history into its own summary and can read the originals back | tests; live smoke runs at 32K and 16K budgets (LONGCTX in the [notebook](docs/experiments/log.md)) |
 
 ## Not done or not verified
 
@@ -87,7 +89,14 @@ Every run is recorded locally. Review it with `runs` and `explain <id>`, then gi
 To cap spending, set `{"budget": {"monthlyCapPercent": 19}}` in `config/local.json` (not committed).
 Agents start from a fresh worktree, so `--verify` must install anything untracked that it needs.
 
-Other commands: `status`, `budget`, `models`, `rotate`, `route`, `stats`, `check-checker`, `trial`, `doctor`, `update`. Run `node src/cli.ts --help`.
+`gm improve` shows what the harness noticed in your sessions and asks whether to work on it ([details](docs/improve.md)).
+
+Model-driven compaction is off by default. To try it, set `{"context": {"modelCompaction": {"budgetTokens": 65536}}}` in
+`config/local.json`: requests are kept under that budget, the model gets `context_collapse` and `context_recall`, and a
+usage note appears on tool results from half the budget. Turn off OpenCode's own compaction alongside it
+(`"compaction": {"auto": false}` in OpenCode's config).
+
+Other commands: `status`, `budget`, `models`, `rotate`, `route`, `stats`, `check-checker`, `trial`, `improve`, `doctor`, `update`. Run `node src/cli.ts --help`.
 
 ## Staying current
 

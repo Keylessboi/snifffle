@@ -1,0 +1,1 @@
+{ "compaction": { "auto": true }, "provider": { "opencode-go": { "models": { "deepseek-v4.1-flash": { "limit": { "context": 16384, "output": 4096 } } } } } }

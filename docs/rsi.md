@@ -1,6 +1,6 @@
 # Harness self-improvement (RSI): design
 
-Status: **proposed, awaiting the owner's approval** (gate 1 below). Nothing here has run yet.
+Status: **superseded** (2026-12-06) by the owner-facing loop in [improve](improve.md): the harness notices recurring trouble in the owner's sessions, asks, and tests one opt-in fix at a time. This heavier search design is kept as background; its frozen-file and gaming rules carry over.
 
 ## What the literature says (sources opened by research agents; preprints unless noted)
 - Systems that improve their own scaffold: STOP (2310.02304), ADAS (2408.08435), Gödel Agent (2410.04444),

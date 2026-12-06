@@ -22,6 +22,11 @@ import { preferFirst } from "./rotation/select.ts"
 import { assess } from "./router/index.ts"
 import { loadConfig } from "./shared/config.ts"
 import { modelKey, type Level, type ModelRef, type ProviderID } from "./shared/types.ts"
+import { notice } from "./improve/notice.ts"
+import { carryOut, latestProposal, runImprove } from "./improve/pipeline.ts"
+import { startImprove } from "./improve/session.ts"
+import { collectTraces, loadState, recordAnswer, saveState, shouldAsk, type Answer } from "./improve/state.ts"
+import { createInterface } from "node:readline/promises"
 
 const HELP = `gm <command>
   install | uninstall       link the plugin, agents and skills into OpenCode's global config
@@ -52,7 +57,10 @@ const HELP = `gm <command>
   accept <id> --reason R    record your verdict; verification passing is not acceptance
   reject <id> --reason R
   budget | models           headroom, or free-model assignments
-  stats                     recorded task outcomes`
+  stats                     recorded task outcomes
+  improve [answer ID yes|no|later|never | run ID | approve ID] [--json]
+                            what the harness noticed in your sessions; it asks before researching, testing and
+                            proposing a fix, and again before opening an upstream PR or changing your setup`
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -99,8 +107,62 @@ function extrasFrom(values: { skills?: string[] | undefined; plugin?: string[] |
   return extras
 }
 
+const ANSWERS = ["yes", "no", "later", "never"] as const
+
+/** `gm improve`: list what was noticed and ask about it; answers and runs can also be given directly. */
+async function improve(args: string[]): Promise<void> {
+  const [sub, id, word] = args
+  const findings = notice(collectTraces())
+  const state = loadState()
+  if (sub === "run") {
+    const finding = findings.find((f) => f.id === id)
+    if (!finding) throw new Error(`no current finding "${id}"; see gm improve`)
+    const result = await runImprove({ finding })
+    return void (typeof result === "string" ? console.log(`not proposed: ${result}`) : console.log(result.question))
+  }
+  if (sub === "approve") {
+    const proposal = latestProposal(id ?? "")
+    if (!proposal) throw new Error(`no proposal for "${id}"`)
+    const done = await carryOut(proposal)
+    saveState({ ...loadState(), [proposal.id]: { ...loadState()[proposal.id], status: "done", notes: [...(state[proposal.id]?.notes ?? []), `${new Date().toISOString()} approved: ${done}`] } })
+    return void console.log(done)
+  }
+  if (sub === "answer") {
+    const finding = findings.find((f) => f.id === id)
+    if (!finding || !ANSWERS.includes(word as Answer)) throw new Error("usage: gm improve answer ID yes|no|later|never")
+    saveState(recordAnswer(state, finding, word as Answer))
+    if (word === "yes") startImprove(finding.id)
+    return void console.log(word === "yes" ? `recorded; researching and testing in the background (gm improve shows progress)` : "recorded")
+  }
+  if (sub) throw new Error(`unknown: gm improve ${sub}`)
+  const rows = findings.map((f) => ({ id: f.id, title: f.title, sessions: f.evidence.length, answer: state[f.id]?.answer ?? null, status: state[f.id]?.status ?? null, question: f.question, evidence: f.evidence.slice(0, 5) }))
+  if (values.json || !process.stdin.isTTY) return print(rows)
+  if (!rows.length) return void console.log("Nothing recurring noticed in the last 14 days.")
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    for (const f of findings) {
+      const rec = state[f.id]
+      if (rec?.status === "proposed") {
+        const proposal = latestProposal(f.id)
+        if (!proposal) continue
+        const reply = (await rl.question(`${proposal.question} [yes/no/later] `)).trim().toLowerCase()
+        if (reply.startsWith("y")) console.log(await carryOut(proposal))
+        saveState({ ...loadState(), [f.id]: { ...loadState()[f.id], status: reply.startsWith("y") ? "done" : reply.startsWith("l") ? "proposed" : "declined" } })
+        continue
+      }
+      if (!shouldAsk(f, rec)) { console.log(`${f.title}: ${rec?.answer ?? ""} ${rec?.status ?? ""}`.trim()); continue }
+      console.log(`\n${f.question}\n${f.evidence.slice(0, 4).map((e) => `  - ${e.detail}`).join("\n")}`)
+      const reply = (await rl.question("[yes/no/later/never] ")).trim().toLowerCase()
+      const answer = ANSWERS.find((a) => a.startsWith(reply.slice(0, 1)) && reply) ?? "later"
+      saveState(recordAnswer(loadState(), f, answer))
+      if (answer === "yes") { startImprove(f.id); console.log("Started; this runs in the background. `gm improve` shows where it got to.") }
+    }
+  } finally { rl.close() }
+}
+
 async function main() {
   if (!command || values.help) return void console.log(HELP)
+  if (command === "improve") return improve(rest)
   if (command === "install") return void console.log(install().join("\n"))
   if (command === "uninstall") return void console.log(uninstall().join("\n") || "nothing to remove")
   if (command === "timer") {
