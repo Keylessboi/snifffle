@@ -368,7 +368,7 @@ async function main() {
         success: result.success, stopped: result.stopped,
         research: result.research ? {
           ran: result.research.ran, model: result.research.model, costUsd: result.research.costUsd,
-          briefChars: result.research.briefChars, reason: result.research.reason,
+          briefChars: result.research.briefChars, reason: result.research.reason, briefPath: result.research.briefPath,
         } : null,
         runs: result.rounds.map((r) => ({ level: r.decision.level, dir: r.result.runDir, winner: r.result.winner?.actor ?? null })),
       })

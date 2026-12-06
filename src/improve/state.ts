@@ -1,5 +1,5 @@
 // Self-improvement, step 2: what the owner was asked and answered, so the harness asks once and does not nag.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { analyse } from "../god/spend.ts"
 import { stateDir } from "../shared/paths.ts"
@@ -48,24 +48,45 @@ export function recordAnswer(state: ImproveState, finding: Finding, answer: Answ
   return { ...state, [finding.id]: { ...prev, answer, answeredAt: now, strengthAtAnswer: finding.strength, ...(answer === "yes" ? { status: "accepted" } : {}) } }
 }
 
-/** Every trace the harness has: agents of `gm` runs, and interactive sessions the plugin traced. */
+/**
+ * Every trace the harness has: agents of `gm` runs, and interactive sessions the plugin traced. Parsed traces are
+ * cached by file size and modification time, so a session start only reads logs that are new or still growing.
+ */
 export function collectTraces(root = stateDir()): SessionTrace[] {
+  const cachePath = join(root, "improve", "traces-cache.json")
+  let cache: Record<string, { key: string; trace: SessionTrace }> = {}
+  try { cache = JSON.parse(readFileSync(cachePath, "utf8")) } catch { /* first run */ }
+  const next: typeof cache = {}
   const traces: SessionTrace[] = []
+  const load = (path: string, parse: (text: string) => SessionTrace) => {
+    let key: string
+    try { const st = statSync(path); key = `${st.size}:${st.mtimeMs}` } catch { return }
+    const hit = cache[path]
+    const trace = hit && hit.key === key ? hit.trace : parse(readFileSync(path, "utf8"))
+    next[path] = { key, trace }
+    traces.push(trace)
+  }
   const runs = join(root, "runs")
   if (existsSync(runs)) for (const run of readdirSync(runs)) {
     let files: string[] = []
     try { files = readdirSync(join(runs, run)) } catch { continue }
     for (const f of files) {
       if (!/^agent-\d+\.jsonl$/.test(f)) continue
-      const text = readFileSync(join(runs, run, f), "utf8")
-      let wait = 0
-      try { wait = analyse(text).activities.find((a) => a.activity === "waiting on a job")?.seconds ?? 0 } catch { /* partial log */ }
-      traces.push(traceFromAgentLog(`${run}/${f.replace(/\.jsonl$/, "")}`, text, wait))
+      load(join(runs, run, f), (text) => {
+        let wait = 0
+        try { wait = analyse(text).activities.find((a) => a.activity === "waiting on a job")?.seconds ?? 0 } catch { /* partial log */ }
+        return traceFromAgentLog(`${run}/${f.replace(/\.jsonl$/, "")}`, text, wait)
+      })
     }
   }
   const sessions = join(root, "sessions")
   if (existsSync(sessions)) for (const f of readdirSync(sessions))
-    if (f.endsWith(".jsonl")) traces.push(traceFromSessionLog(f.replace(/\.jsonl$/, ""), readFileSync(join(sessions, f), "utf8")))
+    if (f.endsWith(".jsonl")) load(join(sessions, f), (text) => traceFromSessionLog(f.replace(/\.jsonl$/, ""), text))
+  try {
+    mkdirSync(join(root, "improve"), { recursive: true, mode: 0o700 })
+    writeFileSync(`${cachePath}.tmp`, JSON.stringify(next), { mode: 0o600 })
+    renameSync(`${cachePath}.tmp`, cachePath)
+  } catch { /* a read-only state folder only loses the cache */ }
   return traces
 }
 

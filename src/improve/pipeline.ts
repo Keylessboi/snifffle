@@ -52,6 +52,9 @@ export function readManifest(repo: string): ImproveManifest | string {
   }
 }
 
+/** The build check: agents start from a fresh worktree without node_modules, so it installs the pinned dev tools first. */
+export const VERIFY = "npm ci --no-audit --no-fund --silent && npm test && npm run typecheck"
+
 export function buildTask(finding: Finding): string {
   return [
     `Improve this coding-agent harness (DeepSeek God Mode) for a problem its owner agreed to fix: ${finding.title}.`,
@@ -164,8 +167,8 @@ export async function runImprove(options: RunOptions): Promise<Proposal | string
   // 3. Build the fix on the copy; the copy's own tests are the check.
   log("[3/5] building an opt-in fix")
   setStatus("building")
-  const build = await cli(ROOT, ["solve", buildTask(finding), "--repo", repo, "--verify", "npm test && npm run typecheck",
-    "--allow-shell", "--rounds", "2", "--apply", "--input", input])
+  const build = await cli(ROOT, ["solve", buildTask(finding), "--repo", repo, "--verify", VERIFY,
+    "--allow-shell", "--rounds", "2", "--apply", "--no-research", "--input", input])
   const status = await exec("git", ["-C", repo, "status", "--porcelain"])
   const files = status.stdout.split("\n").filter(Boolean).map((l) => l.slice(3).trim())
   if (!files.length) return fail(`the agent produced no verified change (${build.stdout.slice(-300)})`)
