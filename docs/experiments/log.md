@@ -657,3 +657,35 @@ Flash, under $0.01 in total).
   worth about +11% FPS on this scene, but within the same visual budget as settings. Engine access raised the stakes
   of check design: an agent that can change the engine can detect how it is measured. Pending: a moving-camera
   FPS window, and visual frames taken unpaused.
+
+## Check v6: CHECK-7 (moving camera) and CHECK-8 (live frames) (2026-12-06)
+- **Why.** The PERF-6 audit found two blind spots. The FPS window used a fixed camera, the best case for any cache
+  keyed on camera movement; and every visual frame was taken while paused, so behaviour that differs only during
+  play was invisible to the similarity bar.
+- **CHECK-7.** FPS rounds now move the camera around a fixed 48-unit loop starting and ending at the map's starting
+  view, 16 seconds per loop, timed by the wall clock so both arms see the same views at the same moments. A small
+  lead-owned GUI mod drives it and prints a start marker; a run without the marker is invalid. `ab.py` moves the
+  camera by default too, so the agent measures what the check measures. Mods may not move the camera, and engine
+  patches may not add lines touching the camera-move calls or the helper's name (tool, relay and check).
+- **CHECK-8.** Besides the three paused frames (SSIM >= 0.97 as before), four frames per arm are taken during normal,
+  unpaused play with a still camera. Units sit at slightly different places from one launch to the next, so the bar
+  is relative: median SSIM(untouched x candidate) >= median SSIM(untouched x untouched) - 0.015.
+- **Calibration (lead-only run, before any agent sees v6).** Camera loop: 85% of screen tiles change across a timed
+  window (13% with the still camera). FPS with the moving camera was 87 and 71 against 75 and 51 still, so the loop
+  passes over cheaper parts of the scene than the busy starting view; v5 and v6 FPS numbers are not comparable.
+  Live frames, four per arm: untouched x untouched 0.939-0.980 (median 0.962); PERF-6 final build x untouched
+  median 0.951 (0.901-0.988). The margin is set at 0.015 rather than 0.010 because the spread between identical
+  launches is about +-0.02; at 0.010 a no-op would fail on noise too often under the two-check rule. CHECK-8 is
+  therefore a coarse guard: it catches changes that clearly alter live play, not the PERF-6 cache's small effect.
+- **Smoke test (no-op engine build, one check).** All runs valid and the camera loop ran in every FPS run. FPS +4.8% (rounds +11.9%, +5.4%,
+  +4.6%, +4.8%, -2.2%), memory -0.6%, size 0.0%, paused SSIM 0.969, live 0.941 against the untouched game's 0.942
+  (passes CHECK-8). FAIL, as a no-op should; the build alone is worth about +5% here, consistent with HARNESS-5.
+
+## PERF-7 pre-registration: PERF-6 re-run under check v6 (2026-12-06)
+- **Task.** PERF-6's task (engine overlay, build tool, CHECK-6 pause rule), with the judging text updated for
+  CHECK-7 and CHECK-8. Fresh repository, one round of 180 minutes, research first, same cost cap. The harness runs
+  from a clean checkout of the commit named in the result.
+- **Prediction.** The PERF-6 shadow-cache idea is worth less with a moving camera; the agent needs a lever that also
+  pays while the view changes. Expected: FAIL, with an FPS gain under +10% if similarity holds.
+- **Recorded either way.** Builds, cost, time split, the check's numbers (FPS, memory, size, paused and live SSIM),
+  and a lead audit of the patch for code that behaves differently under measurement.
