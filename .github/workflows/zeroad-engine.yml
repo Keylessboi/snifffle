@@ -73,10 +73,16 @@ jobs:
             "$GITHUB_WORKSPACE/build"
 
       - name: Build engine and package artifact
+        # A build branch may carry ports/zeroad/engine.patch, a source patch
+        # applied to the verified 0.27.0 tree before compiling.
+        shell: bash
         run: |
+          extra=()
+          if [ -f ports/zeroad/engine.patch ]; then extra=(--engine-patch ports/zeroad/engine.patch); fi
           runuser -u builder -- env HOME=/home/builder \
             bash ports/zeroad/build.sh \
               --variant "${{ matrix.variant }}" \
+              "${extra[@]}" \
               --jobs "$(nproc)" \
               --workdir "$GITHUB_WORKSPACE/build/zeroad" \
               --output-dir "$GITHUB_WORKSPACE/artifacts"

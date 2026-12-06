@@ -81,6 +81,8 @@ OUTPUT_DIR="${REPO_ROOT}/dist"
 DRY_RUN=0
 INSTALL_DEPS=0
 SPIDERMONKEY_DEBUG=0
+ENGINE_PATCH=""
+ENGINE_PATCH_SHA256="none"
 
 log() {
 	printf '==> %s\n' "$*" >&2
@@ -102,6 +104,7 @@ Options:
   --output-dir DIR      where the tar.xz is written (default: ${OUTPUT_DIR})
   --dry-run             print every step and the final flags, do nothing
   --install-deps        install the Debian trixie build dependencies (root)
+  --engine-patch FILE   apply a source patch (-p1, from the source root) first
   --spidermonkey-debug  also build SpiderMonkey's debug configuration (slow)
   -h, --help            this help
 
@@ -300,6 +303,7 @@ write_manifest() {
 		echo "library_cflags: ${LIB_CFLAGS:-<upstream defaults>}"
 		echo "premake_args: ${PREMAKE_ARGS[*]}"
 		echo "description: ${FLAGS_DESCRIPTION}"
+		echo "engine_patch_sha256: ${ENGINE_PATCH_SHA256}"
 		if [ "$VARIANT" = "lto" ]; then
 			echo "lto: engine only; SpiderMonkey and the bundled libraries are built without -flto"
 		else
@@ -362,6 +366,15 @@ while [ "$#" -gt 0 ]; do
 			;;
 		--install-deps)
 			INSTALL_DEPS=1
+			shift
+			;;
+		--engine-patch)
+			[ "$#" -ge 2 ] || die "--engine-patch needs a value"
+			ENGINE_PATCH="$2"
+			shift 2
+			;;
+		--engine-patch=*)
+			ENGINE_PATCH="${1#*=}"
 			shift
 			;;
 		--spidermonkey-debug)
@@ -469,6 +482,15 @@ else
 fi
 
 apply_source_fixes "${SOURCE_DIR}/source/ps/KeyName.cpp"
+
+# A source patch (paths relative to the 0ad-0.27.0 source root, as made by
+# `git diff` or `diff -ru a/ b/`) is applied after the fixes above.
+if [ -n "$ENGINE_PATCH" ]; then
+	ENGINE_PATCH="$(realpath -- "$ENGINE_PATCH")" || die "engine patch not found"
+	ENGINE_PATCH_SHA256="$(sha256sum "$ENGINE_PATCH" | cut -d' ' -f1)"
+	log "Applying engine patch ${ENGINE_PATCH} (sha256 ${ENGINE_PATCH_SHA256})"
+	run_in "$SOURCE_DIR" patch -p1 --forward --batch -i "$ENGINE_PATCH"
+fi
 
 if [ "$SPIDERMONKEY_DEBUG" -eq 0 ]; then
 	skip_spidermonkey_debug "${SOURCE_DIR}/libraries/source/spidermonkey/build.sh"
