@@ -788,3 +788,34 @@ experiment.
   the large lever it did find (cheaper terrain shading) is a visible quality cut. PERF-6's +10.9% does not carry over
   to a check closer to play: the prediction (FAIL, under +10%) held. Machine load from outside the sandbox again
   moved the untouched game's FPS by more than 2x within the session; the CHECK-5 guard held in the final check.
+
+## LONGCTX-1 results: model-driven vs OpenCode compaction (2026-12-06)
+
+Ran 18:58-20:46Z on harness 54adbcd, as pre-registered: 36 runs, arm order alternated per task, under the benchmark
+lock. Per arm, 12 runs (6 tasks x 2 repeats):
+
+| Arm | Full passes | Mean score | Total cost | Cost per pass | Median steps | Median peak request | Median TASK.md reads |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A: OpenCode compaction, 16K | 8/12 | 67.8% | $0.377 | $0.047 | 53 | 14.2K | 10 |
+| B: model-driven, 16K | 12/12 | 100% | $0.364 | $0.030 | 25.5 | 15.9K | 5 |
+| C: no budget | 12/12 | 100% | $0.134 | $0.011 | 17 | 30.5K | 1 |
+
+- **A's four failures were crashes, not forgetting.** Each ended with OpenCode's error "Compaction summary reached the
+  output token limit", and the session stopped with nothing done (2/59, the untouched score). The arm's 4K output
+  cap is part of the cause: OpenCode's summary of a 16K history did not fit in 4K. A's passing runs took a median 70
+  steps at $0.038 each.
+- **B used the tools as intended.** 36 collapses across 11 of its 12 runs, one recall; it re-read TASK.md half as often
+  as A. One B run was long (95 steps, $0.081).
+- **Decision rule.** B over A: more full passes (12 vs 8) at 0.97x the cost, so "clearly better" by the pre-registered
+  rule. On its own terms the prediction was wrong. Scores were not the same, because A crashed. And B was not 40-60%
+  cheaper: about the same in total, 20% cheaper than A's passing runs, 35% cheaper per pass.
+- **No budget was cheapest by far.** C passed everything at a third of B's cost. With DeepSeek's prompt cache, a 30K
+  request that is mostly cached costs less than the extra steps a 16K budget forces. A budget only pays when the history
+  would otherwise outgrow the real context window or the cache stops hitting. That did not happen in these tasks
+  (peak 34K).
+
+**Conclusion.** Model-driven compaction stays opt-in and off by default. When a session does need a context budget, it is
+the better choice than OpenCode's compaction under a tight output limit. The crash in arm A is an OpenCode behaviour worth
+reporting upstream, after the owner's yes: when the compaction summary hits the output limit, the session ends rather
+than falling back to dropping old messages. Limits: one model, synthetic tasks, 12 runs per arm, and an arm A
+configuration (4K output) that is tighter than OpenCode's default.
