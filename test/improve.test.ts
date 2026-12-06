@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
 import { lateRereads, notice, shellReads, traceFromAgentLog, traceFromSessionLog, type SessionTrace } from "../src/improve/notice.ts"
+import { libraryBrief, loadLibrary } from "../src/improve/library.ts"
 import { runImprove, type Exec } from "../src/improve/pipeline.ts"
 import { Asker, askNote, lastUserText, SessionTracer, userSaid } from "../src/improve/session.ts"
 import { loadState, pending, recordAnswer, shouldAsk } from "../src/improve/state.ts"
@@ -154,10 +155,12 @@ test("pipeline: the manifest needs a summary and a scope, and arm files stay ins
   assert.match(String(readManifest(repo)), /unreadable/)
   writeFileSync(join(repo, "IMPROVE.json"), JSON.stringify({ summary: "x", scope: "everyone" }))
   assert.match(String(readManifest(repo)), /scope/)
-  writeFileSync(join(repo, "IMPROVE.json"), JSON.stringify({ summary: "x", scope: "local", profileFiles: ["../../etc/passwd"] }))
+  writeFileSync(join(repo, "IMPROVE.json"), JSON.stringify({ summary: "x", scope: "local", evidence: "e", profileFiles: ["../../etc/passwd"] }))
   assert.match(String(readManifest(repo)), /outside/)
   writeFileSync(join(repo, "IMPROVE.json"), JSON.stringify({ summary: "x", scope: "universal", enable: { a: 1 } }))
-  assert.deepEqual(readManifest(repo), { summary: "x", scope: "universal", enable: { a: 1 } })
+  assert.match(String(readManifest(repo)), /needs evidence/)
+  writeFileSync(join(repo, "IMPROVE.json"), JSON.stringify({ summary: "x", scope: "universal", evidence: "e", enable: { a: 1 } }))
+  assert.deepEqual(readManifest(repo), { summary: "x", scope: "universal", evidence: "e", enable: { a: 1 } })
   const [f] = notice([forgetful("a"), forgetful("b")], NOW)
   assert.match(buildTask(f!), /off by default[\s\S]*IMPROVE\.json/)
 })
@@ -176,7 +179,7 @@ test("the pipeline runs both arms under the same context pressure, and the fix's
       if (cmd === "git" && args[0] === "clone") {
         const repo = args.at(-1)!
         mkdirSync(join(repo, "config"), { recursive: true })
-        writeFileSync(join(repo, "IMPROVE.json"), JSON.stringify({ summary: "Keeps rules.", scope: "universal", enable: { x: { on: true } }, profileFiles: ["extra/notes.json"] }))
+        writeFileSync(join(repo, "IMPROVE.json"), JSON.stringify({ summary: "Keeps rules.", scope: "universal", evidence: "late re-reads of TASK.md", enable: { x: { on: true } }, profileFiles: ["extra/notes.json"] }))
       }
       if (cmd === "git" && args.includes("status")) return { code: 0, stdout: "?? IMPROVE.json\n?? src/context/notes.ts\n M src/plugin/index.ts\n", stderr: "" }
       return { code: 0, stdout: "", stderr: "" }
@@ -190,6 +193,10 @@ test("the pipeline runs both arms under the same context pressure, and the fix's
     assert.deepEqual(files(trials[0]!), ["budget.merge.json"])
     assert.deepEqual(files(trials[1]!), ["budget.merge.json", "notes.json"])
     assert.ok(trials[0]![1]!.startsWith(root) && !trials[1]![1]!.startsWith(join(root, "src")), "base arm uses the current harness, candidate the copy")
+    const lib = loadLibrary(join(state, "improve"))
+    assert.equal(lib.length, 1)
+    assert.deepEqual([lib[0]!.outcome, lib[0]!.evidence], ["rejected", "late re-reads of TASK.md"])
+    assert.match(libraryBrief(join(state, "improve")), /rejected: Keeps rules\. Result: tested, not adopted/)
     const repo = calls.find((c) => c[1] === "clone")!.at(-1)!
     assert.deepEqual(JSON.parse(readFileSync(join(repo, "config", "local.json"), "utf8")), { x: { on: true } })
   } finally {

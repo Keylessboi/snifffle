@@ -52,8 +52,11 @@ The yes starts `gm improve run ID`. Its log is `<state>/improve/ID/run.log`, and
 2. Runs a read-only research round on the problem (`solve --research only`).
 3. Has an agent build a fix on the copy, checked by `npm test && npm run typecheck`. Rules:
    - The fix must sit behind a switch that is **off by default**, with its own tests.
-   - It must state in `IMPROVE.json` whether it suits everyone (`universal`) or only your setup (`local`), and which
-     config turns it on.
+   - It must state in `IMPROVE.json` whether it suits everyone (`universal`) or only your setup (`local`), which
+     config turns it on, and which observed moments in your sessions it addresses (`evidence`).
+   - It is given every earlier tested attempt and its numbers (`<state>/improve/library/index.json`), and may not
+     repeat a rejected approach without saying why it differs. Each attempt, adopted or not, is added to this library,
+     an idea taken from Harness^2 (arXiv 2610.14224).
    - An audit rejects any change to `bench/`, `.github/`, `src/improve/`, `config/godmode.json`, `AGENTS.md`, or to
      existing tests where lines are removed. The tests are then run again with the switch on.
 4. Where the finding has an experiment, it runs the current harness and the fix on the same freshly generated tasks.

@@ -744,3 +744,28 @@ that drives the pipeline with a fake command runner.
 A third trigger, frustrated phrases recurring in the model's own reasoning, was built and then removed the same day.
 Some models use words like "ugh" in ordinary reasoning, so the signal would be mostly noise. Of 379 `gm` agent logs,
 none record reasoning text anyway (OpenCode's run output keeps only its token count).
+
+### HARNESS-8: literature sweep, an attempt library and an evidence rule (2026-12-06)
+
+The owner pointed to Harness^2 (arXiv 2610.14224, Google Cloud AI Research). It improves a frozen model's harness
+per task: an editor proposes changes to the harness files, each candidate is run on the same task and contrasted with a
+reference run, a composer keeps the supported changes, and a library keeps lessons backed by those contrasts. Reported
+gains under OpenCode: +5.1 points (Gemini 3.5 Flash) and +11.5 (GLM-5) on WorkBuddy-Bench.
+
+A sweep of recent arXiv work found related papers that this project had missed:
+
+| Paper | Relevance |
+| --- | --- |
+| Self-Harness (2606.09498) | trace-driven minimal harness edits, kept only after regression tests; the closest match to this loop |
+| RRSI (2609.24972) | recursive harness improvement overfits its own tasks; regularizes proposal and selection |
+| Self-HPO (2610.22791) | alternates harness and policy optimization; policy training is out of scope here |
+| CliffCompaction (2609.26779) | threshold compaction that drops bulky tool output and discards earlier summaries; cache reads were 78% of the uncompacted bill |
+| Omokage (2611.39217) | agents rarely gain from GPU profilers; relevant to the 0 A.D. performance tasks |
+
+Adopted now, since they cost nothing extra per run: (1) a library of every tested attempt with its numbers, given to
+the building agent so it does not repeat a rejected idea; (2) IMPROVE.json must name the observed session moments the
+change addresses. Not adopted: several candidates per finding and a composer (several times the cost on the Go plan),
+and per-task improvement during a run. The loop already tests each fix on freshly generated tasks rather than the
+tasks it was built from, which is the guard RRSI argues for. CliffCompaction is a candidate arm for a later long-context
+experiment.
+
