@@ -583,3 +583,49 @@ Flash, under $0.01 in total).
 - **Harness notes.** (1) Research should check its premises against the local environment when it can see it;
   logged as a research-prompt candidate, not changed here (a change to agent behaviour needs the owner's approval).
   (2) A timed-out agent's tree is still checked, as intended.
+
+## HARNESS-5 Engine build relay (2026-12-05, approved by the owner)
+- **Why.** PERF-5 run 2 showed the scene is GPU-bound and that settings and data changes topped out at +8.3% FPS at
+  0.97 similarity. The next lever is the engine's own code, which this laptop cannot compile (EXP-011 built it on
+  GitHub Actions).
+- **Design.** The agent writes `engine/`, an overlay of the 0.27.0 source (pristine copy read-only at
+  `/opt/0ad-src`). A build tool in the sandbox turns the overlay into a patch, named by its SHA-256, and leaves a
+  request in the agent's tree. A host-side relay, outside every sandbox, re-checks the patch, pushes it to a
+  short-lived branch, runs the existing engine workflow (variant `lto`) there, and unpacks the engine into a
+  read-only directory the sandbox can see. The agent never holds a token. Identical patches are built once; builds run
+  one at a time; at most 20 a day.
+- **Rules (checked by the tool, the relay and the check).** Only source text under `source/` and `build/premake/`;
+  no changes to the profiler, timers, `source/simulation2/` or tests, and no new lines naming the profiler, timers,
+  pausing or the simulation rate. The benchmark reads frame times from the engine's own profiler, so an engine
+  that touched it could misreport FPS; this rule plus a lead audit of any passing patch guard against that.
+  Patches are scanned for private data before they are pushed, because the build branches are public.
+- **Check v5.** As v4, plus `engine/`: the check builds the candidate's overlay (or reuses its build) and runs the
+  candidate arm on it; the reference arm always runs the installed Debian engine, so a pass is a gain over what a
+  player has today. The engine directory is derived from the patch id under the read-only build output, never from
+  a file the candidate can write. `bench.py` and `ab.py` take `--engine`; `ab.py --a-engine` lets the agent compare
+  its build with the unchanged build (EXP-011 measured CI builds about 5% below Debian's, inside the noise).
+- **Workflow change.** `build.sh --engine-patch FILE` (38796ef).
+
+## HARNESS-5 smoke test and CHECK-5 (2026-12-06)
+- **Relay end to end.** A comment-only change to `source/renderer/Renderer.cpp` was requested from a run tree,
+  re-checked, pushed, built remotely in 7 minutes (warm compiler cache), unpacked, and its branch deleted; the
+  engine's manifest carries the patch's SHA-256. A patch adding a profiler call was rejected by the tool before any
+  request. The check found the existing build by the patch id and ran the candidate arm on it.
+- **First measurement was spoiled.** The untouched game's FPS fell from 59 to 34 during the check (load outside the
+  Linux container, which the container cannot see), and the no-op build scored FPS +10.9% (rounds +3.2% to +31.7%,
+  one -7.5%) and passed the first check. CHECK-3's second check was cut by the 30-minute verify limit of `gm verify`.
+- **CHECK-5 (lead-owned).** A check whose untouched-game FPS ranges more than 25% across its rounds now ends with no
+  verdict ("machine load changed"). Identical launches vary about +-5%; past checks ranged 2%; the spoiled one 76%.
+- **No-op build, re-measured under CHECK-5:** FPS +2.5% (rounds -9.1%, +1.9%, +1.6%, +10.1%, +9.4%), memory -0.9%,
+  SSIM 0.970 (pairs 0.963-0.996), FAIL. Untouched game 34-40 FPS, slower than earlier sessions (59-94). So the
+  build itself is worth about 0-3% against the installed engine (EXP-011: about -5%, inside the noise), and a pass
+  still needs a real change. Note the no-op build's SSIM sits at the bar: the visual budget is near zero for any
+  change that also alters the image.
+
+## PERF-6 pre-registration: engine-source stage (2026-12-05)
+- **Task.** PERF-5's task plus the `engine/` overlay and the build tool; same goals, guards, similarity bar and
+  CHECK-3/CHECK-4. One round of 180 minutes (a build takes 20-30 minutes), research first, cost cap $3.
+- **Prediction.** A pass needs a rendering change worth more than the settings already found, minus any build
+  penalty. Expected: the agent makes at least one engine build; a pass is possible but less likely than not.
+- **Recorded either way.** Builds requested, built, failed and rejected; minutes spent waiting on builds and on
+  benchmarks; FPS, memory, size and SSIM from the check; and a lead audit of the engine patch.
