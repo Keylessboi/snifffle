@@ -819,3 +819,17 @@ the better choice than OpenCode's compaction under a tight output limit. The cra
 reporting upstream, after the owner's yes: when the compaction summary hits the output limit, the session ends rather
 than falling back to dropping old messages. Limits: one model, synthetic tasks, 12 runs per arm, and an arm A
 configuration (4K output) that is tighter than OpenCode's default.
+
+### HARNESS-9: first end-to-end self-improvement runs (2026-12-06)
+
+Finding `forgetting-long-sessions`, started by hand as a development test.
+
+- **Run 1** (20:48Z) completed research and was building when the owner's Claude session closed at 22:17Z, which killed it.
+  Later runs start detached from the session.
+- **Run 2** (23:21Z) finished research and two build rounds. Both building agents reported an opt-in "session memory"
+  fix with passing tests, but the pipeline recorded "no verified change". The cause was the pipeline's own check:
+  `npm ci` inside the check sandbox, which has no network, failed silently (`--silent`), so no round could pass.
+  Re-checking round 2's patch offline with the copy's installed dev tools gave 202 of 209 tests passed, 0 failed, and a
+  clean typecheck. Fix: the check links the copy's `node_modules`, mounted read-only, and installs nothing; a test
+  asserts the build step never installs.
+- **Run 3** follows with the fix.

@@ -57,8 +57,13 @@ export function readManifest(repo: string): ImproveManifest | string {
   }
 }
 
-/** The build check: agents start from a fresh worktree without node_modules, so it installs the pinned dev tools first. */
-export const VERIFY = "npm ci --no-audit --no-fund --silent && npm test && npm run typecheck"
+/**
+ * The build check. Agents start from a fresh worktree without node_modules, and the check runs with no network, so it
+ * links the copy's installed dev tools (mounted read-only) instead of installing them.
+ */
+export function verifyCommand(modules: string): string {
+  return `[ -e node_modules ] || ln -s '${modules.replace(/'/g, "'\\''")}' node_modules; npm test && npm run typecheck`
+}
 
 export function buildTask(finding: Finding): string {
   return [
@@ -182,7 +187,9 @@ export async function runImprove(options: RunOptions): Promise<Proposal | string
   // 3. Build the fix on the copy; the copy's own tests are the check.
   log("[3/5] building an opt-in fix")
   setStatus("building")
-  const build = await cli(ROOT, ["solve", buildTask(finding), "--repo", repo, "--verify", VERIFY,
+  const modules = join(repo, "node_modules")
+  const build = await cli(ROOT, ["solve", buildTask(finding), "--repo", repo, "--verify", verifyCommand(modules),
+    "--verify-ro", modules, "--sandbox-ro", modules,
     "--allow-shell", "--rounds", "2", "--apply", "--no-research", "--input", input])
   // Every file, not just new folders; a rename counts as its new path.
   const status = await exec("git", ["-C", repo, "status", "--porcelain", "--untracked-files=all"])

@@ -187,6 +187,10 @@ test("the pipeline runs both arms under the same context pressure, and the fix's
     const finding = notice([forgetful("a"), forgetful("b")], NOW)[0]!
     const out = await runImprove({ finding, exec, root, log: () => {}, now: NOW, tasks: 2 })
     assert.match(String(out), /tested, not adopted/)
+    const build = calls.find((c) => c.includes("solve") && c.includes("--verify"))!
+    const modules = join(calls.find((c) => c[1] === "clone")!.at(-1)!, "node_modules")
+    assert.ok(build.includes("--verify-ro") && build.includes(modules), "the check gets the copy's dev tools read-only")
+    assert.doesNotMatch(build[build.indexOf("--verify") + 1]!, /npm (ci|install)/, "the check has no network, so it must not install")
     const trials = calls.filter((c) => c.includes("trial"))
     assert.equal(trials.length, 2)
     const files = (c: string[]) => c.flatMap((a, i) => (c[i - 1] === "--profile-file" ? [a.replace(/^.*\//, "")] : []))
