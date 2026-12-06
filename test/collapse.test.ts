@@ -101,3 +101,13 @@ test("usage note appears from the indicator share and nudges near the limit", ()
   state.lastTokens = 60_000
   assert.match(usageNote(state, DEFAULT_COLLAPSE)!, /context_collapse/)
 })
+
+test("the budget counts the system prompt and tool definitions too", () => {
+  const h = history(400)
+  const plain = newCollapseState()
+  applyCollapses(h, plain, { ...DEFAULT_COLLAPSE, budgetTokens: 1_000_000 })
+  const withFixed = newCollapseState()
+  applyCollapses(h, withFixed, { ...DEFAULT_COLLAPSE, budgetTokens: plain.lastTokens + 500 }, 3 * 2000)
+  assert.ok(withFixed.collapses.some((c) => c.automatic), "2000 fixed tokens push it over the budget")
+  assert.ok(withFixed.lastTokens <= plain.lastTokens + 500)
+})

@@ -142,6 +142,9 @@ test("pipeline: a fix is proposed only when clearly better at no more than twice
   assert.equal(verdict(arm(0.7, 1, 0.1), arm(0.72, 1, 0.1)).better, false)
   assert.equal(verdict(arm(0.7, 1, 0.1), arm(0.72, 2, 0.1)).better, true)
   assert.match(verdict(arm(0.5, 0, 0.1), arm(0.9, 3, 0.3)).why, /more than twice the cost/)
+  assert.match(verdict(arm(1, 2, 0.06), arm(1, 2, 0.025)).why, /as good at 58% less cost/)
+  assert.equal(verdict(arm(1, 2, 0.06), arm(0.9, 1, 0.025)).better, false)
+  assert.equal(verdict(arm(1, 2, 0.06), arm(1, 2, 0.055)).better, false)
 })
 
 test("pipeline: the manifest needs a summary and a scope, and arm files stay inside the copy", async () => {

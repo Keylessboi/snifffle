@@ -75,8 +75,12 @@ function summaryMessage<M>(template: M, c: Collapse, end: number): M {
   return cloneWith(template, { role: "user", content: [{ type: "text", text: c.summary ? `${head}\n${c.summary}` : head }] })
 }
 
-/** Builds the request from the full history: tags, then collapses, then the hard-limit fallback. */
-export function applyCollapses<M>(original: readonly M[], state: CollapseState, settings: CollapseSettings): M[] {
+/**
+ * Builds the request from the full history: tags, then collapses, then the hard-limit fallback.
+ * `fixedChars` is the size of what every request carries besides the messages (system prompt, tool definitions).
+ */
+export function applyCollapses<M>(original: readonly M[], state: CollapseState, settings: CollapseSettings, fixedChars = 0): M[] {
+  const fixed = Math.ceil(fixedChars / settings.charsPerToken)
   state.original = original
   const userTemplate = original.find((m) => roleOf(m) === "user") ?? original[0]
   const build = (): M[] => {
@@ -101,7 +105,7 @@ export function applyCollapses<M>(original: readonly M[], state: CollapseState, 
     return out
   }
   let out = build()
-  let tokens = estimateTokens(out, settings)
+  let tokens = fixed + estimateTokens(out, settings)
   // Fallback: drop the oldest uncollapsed stretch after the task message until the request fits the budget.
   while (tokens > settings.budgetTokens) {
     const victim = oldestFree(original, state)
@@ -109,7 +113,7 @@ export function applyCollapses<M>(original: readonly M[], state: CollapseState, 
     state.collapses.push({ ...victim, summary: "", automatic: true })
     mergeAdjacentAutomatic(state)
     out = build()
-    tokens = estimateTokens(out, settings)
+    tokens = fixed + estimateTokens(out, settings)
   }
   state.lastTokens = tokens
   return out

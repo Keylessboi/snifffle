@@ -168,7 +168,8 @@ async function setup(ctx: any) {
       try {
         const state = collapseState(event.sessionID)
         const automatic = state.collapses.filter((c) => c.automatic).length
-        event.messages = applyCollapses(event.messages, state, compaction)
+        const fixedChars = (JSON.stringify(event.system ?? [])?.length ?? 0) + (JSON.stringify(event.tools ?? {})?.length ?? 0)
+        event.messages = applyCollapses(event.messages, state, compaction, fixedChars)
         const added = state.collapses.filter((c) => c.automatic).length - automatic
         if (added > 0) {
           warn("collapse", new Error(`budget reached at ${state.lastTokens} tokens; dropped ${added} oldest stretch(es)`))

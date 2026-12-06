@@ -689,3 +689,48 @@ Flash, under $0.01 in total).
   pays while the view changes. Expected: FAIL, with an FPS gain under +10% if similarity holds.
 - **Recorded either way.** Builds, cost, time split, the check's numbers (FPS, memory, size, paused and live SSIM),
   and a lead audit of the patch for code that behaves differently under measurement.
+
+## HARNESS-6 Self-improvement loop and model-driven compaction (2026-12-06; harness dc8f589)
+- **Owner's request.** Test model-driven compaction (Devoto et al., "Letting Models Manage Their Own Context: Where
+  We Stand", arXiv 2611.34147, preprint), and make the harness improve itself from here on: notice recurring trouble
+  in the owner's sessions, ask ("would you like me to run tests, research a solution and open an upstream PR?"), and
+  open an upstream PR for universal fixes or change only the owner's setup for local ones.
+- **Paper, as read.** At a hard request budget, a model given a collapse-by-tag tool, retrieval of archived originals,
+  a usage indicator and an instruction to compact only near 85% beat harness-driven compaction (summarize at 80%,
+  keep the last 10 events): GPT-6.1 Sol 21% -> 56% on OfficeQA Pro at 32K; much smaller gains on MLE-bench Lite.
+  DeepSeek V4 Pro compacted least aggressively (1.8x shrink) and rarely retrieved (3%). Without the 85% instruction,
+  models compacted far too early and lost about 8 points at large budgets.
+- **Built: model-driven compaction** (`src/context/collapse.ts`, off by default). Every user/assistant message is
+  tagged `[#n]` by its index in the full history; `context_collapse(from, to, summary)` replaces that stretch and its
+  tool results with one message; `context_recall(tag)` returns the originals; a usage note rides on new tool results
+  from 50% of the budget and says to collapse from 85%; above the budget the oldest stretch after the task message is
+  dropped (still recallable), never the newest four steps. All of it is deterministic, so DeepSeek's cached prefix only
+  changes where a collapse starts. The budget counts the system prompt and tool definitions (a smoke run without them
+  peaked at 21K against a 16K budget).
+- **Built: notice, ask, test, propose** (`src/improve/`, [improve](../improve.md)). Detectors over recorded tool
+  calls and token counts (agent logs, plus a new per-session trace kept by the plugin without message text). On this
+  project's own last 14 days: forgetting in 9 long sessions (files re-read 30+ steps after the last read, twice the
+  task instructions over 100 steps later), waiting on jobs in 11. Interactive sessions put one question per session;
+  an answer counts only if the owner's own latest message says it. A yes runs research, an agent-built opt-in fix on
+  a copy of the harness, an audit (frozen paths, weakened tests), and a test against the current harness; a second
+  question with the numbers decides a PR or a local change.
+- **Suite: LONGCTX** (`bench/longctx`). Synthetic repositories: 24 issues in 24 modules of about 20 KB, five house
+  rules and four project values stated only in TASK.md, issues needing those values placed last, a vendored decoy
+  with the same bug, hidden grader of 59 items. Untouched 2/59; reference solution 59/59.
+- **Smoke.** 8 issues at 32K: both arms 21/21. 24 issues at 32K: both 59/59 (model-driven 16 steps, OpenCode
+  compaction 44). 24 issues at 16K, two tasks per arm: both 59/59 on both tasks; model-driven 25 and 18 steps, $0.025
+  in all, and collapsed twice on its own; OpenCode compaction 56 and 63 steps, $0.059. DeepSeek V4.1 Flash solves
+  these tasks mostly by scripts, so the visible effect is steps and cost, not correctness.
+
+## LONGCTX-1 pre-registration: model-driven vs OpenCode compaction (2026-12-06)
+- **Arms.** A: OpenCode's own compaction with the model's context limit at 16K (output 4K). B: model-driven
+  compaction at a 16K budget, OpenCode's compaction off. C: neither (today's default, no budget), as a reference.
+  DeepSeek V4.1 Flash on Go, `gm trial`, one agent, no escalation.
+- **Tasks.** The six LONGCTX tasks (seeds 1001-1006), two repeats per arm: 36 runs. Run after PERF-7 ends, under the
+  benchmark lock, so no agent trial loads the machine during an FPS measurement.
+- **Measures.** Mean grader score, full passes, cost, steps, peak request size, late re-reads (the forgetting
+  detector's measure), collapses and automatic drops.
+- **Decision rule (as for proposals).** B is recommended over A if its mean score is within 2 points of A's or
+  better, with no fewer full passes, at 20% or more less cost; or 5+ points better at no more than twice the cost.
+- **Prediction.** Same scores; B 40-60% cheaper and with fewer steps than A, from the smoke runs. C cheapest per
+  step but with larger requests; its score is the ceiling.

@@ -94,15 +94,21 @@ export function armResult(label: string, root = stateDir()): ArmResult {
   } finally { log.close?.() }
 }
 
-/** The fix is worth proposing when it scores clearly better at no more than twice the cost. */
+/**
+ * The fix is worth proposing when it scores clearly better at no more than twice the cost, or scores the same
+ * (within 2 points, no fewer full passes) at a fifth less cost or less.
+ */
 export function verdict(base: ArmResult, cand: ArmResult): { better: boolean; why: string } {
   const gain = cand.meanScore - base.meanScore
   const costRatio = base.costUsd > 0 ? cand.costUsd / base.costUsd : 1
   const why = `score ${(100 * cand.meanScore).toFixed(1)}% vs ${(100 * base.meanScore).toFixed(1)}% now, ` +
     `${cand.passes}/${cand.runs} vs ${base.passes}/${base.runs} tasks fully passed, cost $${cand.costUsd.toFixed(3)} vs $${base.costUsd.toFixed(3)}`
-  if (gain < 0.05 && cand.passes <= base.passes) return { better: false, why: `${why}: not clearly better` }
-  if (costRatio > 2) return { better: false, why: `${why}: better, but more than twice the cost` }
-  return { better: true, why }
+  const clearlyBetter = gain >= 0.05 || cand.passes > base.passes
+  const sameButCheaper = gain >= -0.02 && cand.passes >= base.passes && costRatio <= 0.8
+  if (clearlyBetter && costRatio > 2) return { better: false, why: `${why}: better, but more than twice the cost` }
+  if (clearlyBetter) return { better: true, why }
+  if (sameButCheaper) return { better: true, why: `${why}: as good at ${Math.round(100 * (1 - costRatio))}% less cost` }
+  return { better: false, why: `${why}: not clearly better` }
 }
 
 export interface Proposal {

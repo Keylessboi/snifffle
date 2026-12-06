@@ -58,8 +58,9 @@ The yes starts `gm improve run ID`. Its log is `<state>/improve/ID/run.log`, and
      existing tests where lines are removed. The tests are then run again with the switch on.
 4. Where the finding has an experiment, it runs the current harness and the fix on the same freshly generated tasks.
    Forgetting uses `bench/longctx`, where rules and values are stated once, at the start of a long session, and graded
-   by hidden checks. The fix is proposed only if its score is at least 5 points higher (or more tasks fully pass), at
-   no more than twice the cost.
+   by hidden checks. The fix is proposed only if its score is at least 5 points higher (or more tasks fully pass) at
+   no more than twice the cost, or if it scores the same (within 2 points, no fewer full passes) at 20% or more less
+   cost.
 
 ## 4. Propose
 
