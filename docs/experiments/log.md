@@ -832,4 +832,13 @@ Finding `forgetting-long-sessions`, started by hand as a development test.
   Re-checking round 2's patch offline with the copy's installed dev tools gave 202 of 209 tests passed, 0 failed, and a
   clean typecheck. Fix: the check links the copy's `node_modules`, mounted read-only, and installs nothing; a test
   asserts the build step never installs.
-- **Run 3** follows with the fix.
+- **Run 3** (23:52Z-00:26Z, harness d3e834e) completed every step. The building agent wrote an opt-in "session
+  memory": it pins the task file's rules, repeats them every 20 steps and after a compaction, and flags late re-reads.
+  It passed the check, the audit and the tests with the switch on, and declared itself `universal`. Experiment: 4 fresh
+  long-session tasks at the 32K limit, current harness vs the copy with the memory on. Both arms scored 100% (4/4)
+  at $0.083 and $0.081. **Verdict: not adopted** (no score gain; 2% cheaper, below the 20% the rule asks for), so no
+  question was put to the owner. The attempt is in the improvement library for later runs.
+- **What this shows.** The loop works end to end, and its rule held back a fix that would not have helped. Its weak
+  point is the experiment: at 32K the current harness already passes every task, so a fix can only win on cost. A
+  tighter limit is not a clean fix either: at 16K, OpenCode's own compaction crashes (LONGCTX-1), so a fix could
+  "win" by avoiding that crash rather than by remembering better. Harder long-session tasks are the better route.
