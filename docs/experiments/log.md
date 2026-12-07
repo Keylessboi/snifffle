@@ -926,3 +926,23 @@ alternative pressure.
 - **Note for earlier entries.** LONGCTX-2's calibration ran 01:40-02:30Z on a Monday, inside the peak window: its costs
   are billed at 2x. All its settings ran in the same window, so its comparisons hold; set against LONGCTX-1 (a
   Sunday), halve them.
+
+## HARNESS-12 Loop run 6: correctly rejected; the experiment moves to the harness's own compaction (2026-12-07)
+
+- **Run 6** (04:30-06:04Z, harness 4371198, first run at equal prices with alternating arms). The fix, off by
+  default, keeps a per-session ledger on disk (task text, rule lines, every file read stored by content hash, and
+  notes the model writes) and inserts one frozen digest after each compaction; two tools let the model search the
+  ledger and add notes. Audit: no benchmark terms in the change or its evidence; its tools were called in 3 of 6
+  runs. Experiment: level 3, OpenCode's compaction at 32K, six tasks. Both arms 6/6 at 100%; the fix cost $0.207 vs
+  $0.150 at equal prices (38% more; it took more steps in 5 of 6 tasks). **Not adopted**, which is right.
+- **Correction (lead).** My first reading of run 6 was that the experiment never compacted: the peaks stayed under
+  20K. Wrong. The per-step token series shows the context falling from about 17K to 9-11K five to eight times per
+  session. OpenCode's compaction fires near 17K whether the limit is 20K, 24K or 32K (checked with two extra
+  calibration runs at 20K and 24K: same drops, both 64/64; $0.27 billed in the peak window). My audit script looked
+  for a compaction event the run log does not carry. LONGCTX-2's no-limit runs have no drops and peak at 43-54K.
+- **What it means.** Under OpenCode's compaction, level 3 is close to saturated: 1 graded item missed in 8 runs. The
+  only setting with real misses is the harness's model-driven compaction at a 16K budget (62/64 and 56/64 in
+  LONGCTX-2). A fix to forgetting can show a gain only where the current harness forgets, so the experiment now runs
+  both arms with model-driven compaction at 16K (`LONGCTX_PRESSURE = "model16k"`). That setting is off by default;
+  a fix that wins there is evidence for tight budgets, not for the default, and every fix is opt-in anyway.
+  `docs/improve.md`, which the building agent can read, now says only that the budget is tight.

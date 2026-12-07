@@ -183,7 +183,7 @@ export interface RunOptions { finding: Finding; exec?: Exec; log?: (line: string
 
 /** Task difficulty and context pressure for the long-session experiment (see LONGCTX-2 in the notebook). */
 export const LONGCTX_LEVEL = 3
-export const LONGCTX_PRESSURE = "auto32k"
+export const LONGCTX_PRESSURE = "model16k"
 
 /** Research, build, test, then record a proposal for the owner. Returns the proposal or why it stopped. */
 export async function runImprove(options: RunOptions): Promise<Proposal | string> {
