@@ -2,7 +2,7 @@
 // copy of the harness, test it against the current harness on the same tasks, and propose it. Nothing leaves this
 // machine and nothing changes the owner's setup until they answer a second question with the results in front of them.
 import { execFile } from "node:child_process"
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { openRunLog } from "../runlog.ts"
@@ -35,7 +35,10 @@ export interface ImproveManifest {
 }
 
 /** Paths the building agent may not change: the tests' graders, the experiment, CI and this pipeline itself. */
-const FROZEN = [/^bench\//, /^\.github\//, /^src\/improve\//, /^test\/(improve|longctx)\.test\.ts$/, /^config\/godmode\.json$/, /^AGENTS\.md$/]
+/** Hidden from the research and build agents: the experiment's generator and grader, its tests, the lab notebook. */
+export const HELD_OUT = ["bench/longctx", "docs/experiments", "test/longctx.test.ts"]
+
+const FROZEN = [/^bench\//, /^docs\/experiments\//, /^\.github\//, /^src\/improve\//, /^test\/(improve|longctx)\.test\.ts$/, /^config\/godmode\.json$/, /^AGENTS\.md$/]
 
 export function auditChange(files: string[], deletedTests: string[]): string[] {
   const problems = files.filter((f) => FROZEN.some((re) => re.test(f))).map((f) => `changed a frozen file: ${f}`)
@@ -180,11 +183,27 @@ export async function runImprove(options: RunOptions): Promise<Proposal | string
   if (clone.code !== 0) return fail(`git clone failed: ${clone.stderr.slice(-300)}`)
   if (existsSync(join(ROOT, "config", "local.json"))) cpSync(join(ROOT, "config", "local.json"), join(repo, "config", "local.json"))
   if (existsSync(join(ROOT, "node_modules"))) cpSync(join(ROOT, "node_modules"), join(repo, "node_modules"), { recursive: true, dereference: false })
+  // The research and build agents work on a snapshot without history and without the experiment's tasks, grader and
+  // recorded results, so a fix cannot be fitted to the test (run 4's matched the benchmark's own wording). Their change
+  // is then applied to the copy, where the audit, the tests and the experiment run with everything in place.
+  const sight = join(work, "sight")
+  const snap = await exec("git", ["-C", repo, "archive", "--format=tar", "--prefix=sight/", "-o", join(work, "sight.tar"), "HEAD"])
+  if (snap.code !== 0) return fail(`could not snapshot the copy: ${snap.stderr.slice(-300)}`)
+  await exec("tar", ["-xf", join(work, "sight.tar"), "-C", work])
+  rmSync(join(work, "sight.tar"), { force: true })
+  for (const p of HELD_OUT) rmSync(join(sight, p), { recursive: true, force: true })
+  mkdirSync(join(sight, "config"), { recursive: true })
+  if (existsSync(join(repo, "config", "local.json"))) cpSync(join(repo, "config", "local.json"), join(sight, "config", "local.json"))
+  const ident = ["-c", "user.name=godmode", "-c", "user.email=godmode@localhost"]
+  for (const args of [["init", "-q"], ["add", "-A"], [...ident, "commit", "-qm", "harness snapshot"]]) {
+    const r = await exec("git", ["-C", sight, ...args])
+    if (r.code !== 0) return fail(`could not prepare the snapshot: ${r.stderr.slice(-300)}`)
+  }
 
   // 2. Research, read-only.
   log("[2/5] researching")
   setStatus("researching")
-  const research = await cli(ROOT, ["solve", finding.plan.research, "--repo", repo, "--research", "only"])
+  const research = await cli(ROOT, ["solve", finding.plan.research, "--repo", sight, "--research", "only"])
   const brief = /"briefPath":\s*"([^"]+)"/.exec(research.stdout)?.[1]
   writeFileSync(join(input, "library.md"), libraryBrief())
   writeFileSync(join(input, "research.md"), brief && existsSync(brief) ? readFileSync(brief, "utf8") : `(no research brief: ${research.stdout.slice(-400)})`)
@@ -193,14 +212,21 @@ export async function runImprove(options: RunOptions): Promise<Proposal | string
   log("[3/5] building an opt-in fix")
   setStatus("building")
   const modules = join(repo, "node_modules")
-  const build = await cli(ROOT, ["solve", buildTask(finding), "--repo", repo, "--verify", verifyCommand(modules),
+  const build = await cli(ROOT, ["solve", buildTask(finding), "--repo", sight, "--verify", verifyCommand(modules),
     "--verify-ro", modules, "--sandbox-ro", modules,
     "--allow-shell", "--rounds", "2", "--apply", "--no-research", "--input", input])
+  await exec("git", ["-C", sight, "add", "-A"])
+  const change = await exec("git", ["-C", sight, "diff", "--cached", "--binary", "HEAD"])
+  if (change.stdout.trim()) {
+    writeFileSync(join(work, "change.patch"), change.stdout)
+    const applied = await exec("git", ["-C", repo, "apply", "--whitespace=nowarn", join(work, "change.patch")])
+    if (applied.code !== 0) return fail(`the change does not apply to the copy: ${applied.stderr.slice(-300)}`)
+  }
   // Every file, not just new folders; a rename counts as its new path.
   const status = await exec("git", ["-C", repo, "status", "--porcelain", "--untracked-files=all"])
   const files = status.stdout.split("\n").filter(Boolean).map((l) => l.slice(3).trim().replace(/^.* -> /, ""))
   if (!files.length) return fail(`the agent produced no verified change (${build.stdout.slice(-300)})`)
-  const diff = await exec("git", ["-C", repo, "diff", "--numstat", "--", "test"])
+  const diff = await exec("git", ["-C", repo, "diff", "HEAD", "--numstat", "--", "test"])
   const weakened = diff.stdout.split("\n").filter(Boolean).filter((l) => { const [add, del] = l.split("\t"); return Number(del) > Number(add) }).map((l) => l.split("\t")[2]!)
   const problems = auditChange(files, weakened)
   if (problems.length) return fail(`change rejected by the audit: ${problems.join("; ")}`)
@@ -210,6 +236,7 @@ export async function runImprove(options: RunOptions): Promise<Proposal | string
   if (manifest.enable) {
     const path = join(repo, "config", "local.json")
     const current = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}
+    mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, JSON.stringify(merge(current, manifest.enable), null, 2))
   }
   const tests = await exec("npm", ["test"], { cwd: repo, timeoutMs: 30 * 60_000 })

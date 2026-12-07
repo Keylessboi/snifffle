@@ -327,6 +327,7 @@ export async function solve(options: SolveOptions): Promise<SolveResult> {
     relayRound.started = roundStarted
     const result = await runRound({
       repo: options.repo, task: options.task, agents, model: roundModel, verify: options.verify,
+      ...(options.label ? { label: options.label } : {}),
       allowShell: options.allowShell, timeoutMs: config.god.agentTimeoutMinutes * 60_000,
       ...(effort ? { effort } : {}), ...(feedback ? { feedback } : {}),
       ...(researchBrief ? { researchBrief } : {}),

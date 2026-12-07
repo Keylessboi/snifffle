@@ -115,6 +115,8 @@ export interface RoundResult { runDir: string; agents: AgentRun[]; winner: Agent
 
 export interface RoundOptions {
   repo: string
+  /** The run's label (`gm trial --label`), kept in the run folder so experiment runs can be told apart later. */
+  label?: string
   task: string
   agents: number
   model: ModelRef
@@ -387,6 +389,7 @@ export async function runRound(options: RoundOptions): Promise<RoundResult> {
   const base = (await git(root, "rev-parse", "HEAD")).trim()
   reapProfiles(join(stateDir(), "runs"), (state) => options.onLedger?.(readAgentLedger({ state }, 0)))
   writeFileSync(join(runDir, "owner.pid"), String(process.pid))
+  if (options.label) writeFileSync(join(runDir, "label"), options.label, { mode: 0o600 })
   const trusted = join(runDir, "trusted.git")
   await hostGit(["clone", "--quiet", "--bare", "--no-hardlinks", root, trusted])
 

@@ -880,3 +880,27 @@ alternative pressure.
   tasks per arm instead of four. One extra full pass in six single runs is within run-to-run noise (the 32K setting
   alone went 1 of 2), so "clearly better" now needs at least two more full passes with no lower mean score, or 5 points.
   The other parts of the rule are unchanged.
+
+## HARNESS-10 Loop run 4: the fix was fitted to the test; hold the experiment out (2026-12-07)
+
+- **Run 4** (02:31-03:06Z, harness fd86e78, level-3 tasks). The building agent wrote an opt-in "event-sourced session
+  memory" (a ledger of rules and values with their source, newer values replacing older ones, a digest on new tool
+  results). It stopped at the test step: its own test asserted the memory is off by default, which fails once the
+  pipeline turns the switch on. Correctly not proposed.
+- **The bigger problem.** Its evidence cited the experiment's exact trap (a value changed by a maintainers' note,
+  41 vs 19), and its code matched the phrase "maintainers' note". The research and build agents had read
+  `bench/longctx/make.py` and this notebook in their copy of the harness: the fix was being fitted to the test, the
+  failure RRSI (arXiv 2609.24972) warns about for recursive self-improvement.
+- **Fix: a held-out experiment.** Research and building now run on a snapshot with no git history (a plain copy would
+  not do: agents work in clones of the repository, where `git show` reaches deleted files) and without
+  `bench/longctx`, `test/longctx.test.ts` and `docs/experiments`. The change is applied back to the copy for the audit,
+  tests and experiment. `docs/experiments/` joined the frozen paths. Tested with real git: both agents see one commit
+  and none of the held-out paths, and the change returns to the copy.
+- **Fix: the loop's experiments no longer count as evidence.** The detectors read every `gm` run, including the
+  loop's own trials and the LONGCTX suites, so its tests fed its own findings. Runs now keep their label, and runs
+  labelled `IMPROVE-…` or `LONGCTX…` are skipped; 64 earlier experiment runs were labelled from the run log.
+  Forgetting is still the top finding (strength 88).
+- **Fix: weakened tests in the index.** The weakened-test check compared the working tree with the index, so changes
+  already staged (as in run 4) were not seen. It now compares with HEAD.
+- **Library.** Run 4's record kept its summary; the sentence of evidence that quoted the benchmark was removed by the
+  lead, so the next builder does not inherit it.

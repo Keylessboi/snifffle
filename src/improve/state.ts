@@ -48,6 +48,9 @@ export function recordAnswer(state: ImproveState, finding: Finding, answer: Answ
   return { ...state, [finding.id]: { ...prev, answer, answeredAt: now, strengthAtAnswer: finding.strength, ...(answer === "yes" ? { status: "accepted" } : {}) } }
 }
 
+/** Labels of runs made by the improvement loop's experiments and the long-session suite. */
+export const EXPERIMENT_LABEL = /^(IMPROVE-|LONGCTX)/
+
 /**
  * Every trace the harness has: agents of `gm` runs, and interactive sessions the plugin traced. Parsed traces are
  * cached by file size and modification time, so a session start only reads logs that are new or still growing.
@@ -70,6 +73,9 @@ export function collectTraces(root = stateDir()): SessionTrace[] {
   if (existsSync(runs)) for (const run of readdirSync(runs)) {
     let files: string[] = []
     try { files = readdirSync(join(runs, run)) } catch { continue }
+    // The loop's own experiments and benchmark suites are not the owner's sessions; counting them would let the
+    // loop's tests feed its own evidence.
+    try { if (EXPERIMENT_LABEL.test(readFileSync(join(runs, run, "label"), "utf8"))) continue } catch { /* unlabelled */ }
     for (const f of files) {
       if (!/^agent-\d+\.jsonl$/.test(f)) continue
       load(join(runs, run, f), (text) => {

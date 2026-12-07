@@ -49,6 +49,10 @@ There are two ways it asks:
 The yes starts `gm improve run ID`. Its log is `<state>/improve/ID/run.log`, and `gm improve` shows its status.
 
 1. Copies the harness into a work folder (your untracked `config/local.json` included, so it runs the same way).
+   Research and building happen on a snapshot of that copy with no git history and without the experiment's tasks,
+   grader, tests and recorded results (`bench/longctx`, `test/longctx.test.ts`, `docs/experiments`), so a fix
+   cannot be fitted to the test. The change is then applied to the copy, where everything is back in place for the
+   audit, the tests and the experiment.
 2. Runs a read-only research round on the problem (`solve --research only`).
 3. Has an agent build a fix on the copy, checked by `npm test && npm run typecheck`. Rules:
    - The fix must sit behind a switch that is **off by default**, with its own tests.
@@ -82,7 +86,8 @@ With the results in hand it asks again, in the next session or in `gm improve`:
 
 ## Limits
 
-- Detectors are simple rules; they will miss problems and sometimes flag a session that was fine.
+- Detectors are simple rules; they will miss problems and sometimes flag a session that was fine. Runs labelled
+  `IMPROVE-…` or `LONGCTX…` (the loop's experiments and the long-session suite) are not counted as your sessions.
 - The experiments are small (six tasks per arm by default), so only large differences show. A proposal states its
   numbers so you can judge them.
 - The improvement agent edits a copy, but its tests and the experiment run on this machine and cost real tokens

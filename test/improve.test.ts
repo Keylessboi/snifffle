@@ -1,13 +1,13 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
 import { lateRereads, notice, shellReads, traceFromAgentLog, traceFromSessionLog, type SessionTrace } from "../src/improve/notice.ts"
 import { libraryBrief, loadLibrary } from "../src/improve/library.ts"
-import { runImprove, LONGCTX_PRESSURE, type Exec } from "../src/improve/pipeline.ts"
+import { runImprove, realExec, HELD_OUT, LONGCTX_PRESSURE, type Exec } from "../src/improve/pipeline.ts"
 import { Asker, askNote, lastUserText, SessionTracer, userSaid } from "../src/improve/session.ts"
-import { loadState, pending, recordAnswer, shouldAsk } from "../src/improve/state.ts"
+import { collectTraces, loadState, pending, recordAnswer, shouldAsk } from "../src/improve/state.ts"
 
 const roots: string[] = []
 after(() => { for (const r of roots) rmSync(r, { recursive: true, force: true }) })
@@ -209,4 +209,55 @@ test("the pipeline runs both arms under the same context pressure, and the fix's
     if (saved === undefined) delete process.env.GODMODE_STATE_DIR
     else process.env.GODMODE_STATE_DIR = saved
   }
+})
+
+test("research and build see a snapshot without history or the held-out experiment; the change returns to the copy", async () => {
+  const root = tmp()
+  const state = tmp()
+  const saved = process.env.GODMODE_STATE_DIR
+  process.env.GODMODE_STATE_DIR = state
+  try {
+    for (const d of [`bench/longctx/arms/${LONGCTX_PRESSURE}`, "docs/experiments", "src", "test"]) mkdirSync(join(root, d), { recursive: true })
+    writeFileSync(join(root, `bench/longctx/arms/${LONGCTX_PRESSURE}/budget.merge.json`), "{}")
+    writeFileSync(join(root, "bench/longctx/make.py"), "# the grader's secrets\n")
+    writeFileSync(join(root, "docs/experiments/log.md"), "# results\n")
+    writeFileSync(join(root, "test/longctx.test.ts"), "// held out\n")
+    writeFileSync(join(root, "src/a.ts"), "export const a = 1\n")
+    const g = (...args: string[]) => realExec("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@localhost", ...args])
+    await g("init", "-q"); await g("add", "-A"); await g("commit", "-qm", "one"); await g("commit", "-q", "--allow-empty", "-m", "two")
+    const seen: { held: string[]; commits: string }[] = []
+    const exec: Exec = async (cmd, args, opts) => {
+      if (cmd === "git" || cmd === "tar") return realExec(cmd, args, opts)
+      const at = args.indexOf("--repo")
+      if (args.includes("solve") && at > 0) {
+        const sight = args[at + 1]!
+        seen.push({ held: HELD_OUT.filter((p) => existsSync(join(sight, p))), commits: (await realExec("git", ["-C", sight, "rev-list", "--count", "HEAD"])).stdout.trim() })
+        if (args.includes("--verify")) {
+          writeFileSync(join(sight, "IMPROVE.json"), JSON.stringify({ summary: "Keeps rules.", scope: "universal", evidence: "late re-reads", enable: { x: { on: true } } }))
+          writeFileSync(join(sight, "src/a.ts"), "export const a = 2\n")
+        }
+      }
+      return { code: 0, stdout: "", stderr: "" }
+    }
+    const finding = notice([forgetful("a"), forgetful("b")], NOW)[0]!
+    await runImprove({ finding, exec, root, log: () => {}, now: NOW, tasks: 2 })
+    assert.deepEqual(seen, [{ held: [], commits: "1" }, { held: [], commits: "1" }])
+    const repo = join(state, "improve", finding.id, new Date(NOW).toISOString().replace(/[:.]/g, "-"), "repo")
+    assert.equal(readFileSync(join(repo, "src/a.ts"), "utf8"), "export const a = 2\n")
+    assert.ok(existsSync(join(repo, "IMPROVE.json")))
+    for (const p of HELD_OUT) assert.ok(existsSync(join(repo, p)), `${p} is back for the experiment`)
+  } finally {
+    if (saved === undefined) delete process.env.GODMODE_STATE_DIR
+    else process.env.GODMODE_STATE_DIR = saved
+  }
+})
+
+test("traces leave out the loop's own experiment runs", () => {
+  const root = tmp()
+  for (const [run, label] of [["r1", "LONGCTX3CAL-t0-C"], ["r2", "IMPROVE-x-base"], ["r3", null], ["r4", "my-own-label"]] as const) {
+    mkdirSync(join(root, "runs", run), { recursive: true })
+    writeFileSync(join(root, "runs", run, "agent-1.jsonl"), "")
+    if (label) writeFileSync(join(root, "runs", run, "label"), label)
+  }
+  assert.deepEqual(collectTraces(root).map((t) => t.id.split("/")[0]).sort(), ["r3", "r4"])
 })
