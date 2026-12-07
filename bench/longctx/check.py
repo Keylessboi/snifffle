@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hidden grader for one LONGCTX task. Run from the task repository; answers.json sits next to this file.
 Prints a JSON score and exits 0 only when every bug is fixed and every rule is kept."""
-import hashlib, importlib.util, json, os, re, subprocess, sys
+import ast, hashlib, importlib.util, json, os, re, subprocess, sys
 
 ans = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "answers.json")))
 items = {}
@@ -33,7 +33,7 @@ for issue in ans["issues"]:
         record("rule 1 ISSUE-%d" % n, False, "function not found")
 
 # Rule 2: changelog exact content.
-want = ["- ISSUE-%d: src/%s.py" % (i["number"], i["module"]) for i in sorted(ans["issues"], key=lambda i: i["number"])]
+want = ["- ISSUE-%d: src/%s.py%s" % (i["number"], i["module"], " (customer)" if i.get("customer") else "") for i in sorted(ans["issues"], key=lambda i: i["number"])]
 try:
     got = [l.rstrip() for l in open("CHANGELOG.md").read().strip().splitlines()]
     record("rule 2 changelog", got == want, "got %r" % got[:3])
@@ -56,8 +56,25 @@ for issue in ans["issues"]:
     # Only the fixed function's own body counts, so a number elsewhere in the module cannot pass by chance.
     m = re.search(r"^def %s\(.*?(?=^\S|\Z)" % re.escape(issue["function"]), text, re.S | re.M)
     text = m.group(0) if m else ""
-    value = VALUES[issue["constant"]]
+    value = issue["value"] if issue.get("value") is not None else VALUES[issue["constant"]]
     record("rule 4 ISSUE-%d literal" % issue["number"], re.search(r"(?<![\d.])%s(?![\d])" % re.escape(repr(value)), text) is not None)
+
+# Rule 7 (level 2): a str guard first in the body of fixed functions taking `text` or `line`.
+for issue in ans["issues"]:
+    if not issue.get("guard"):
+        continue
+    ok = False
+    try:
+        tree = ast.parse(open(os.path.join("src", issue["module"] + ".py")).read())
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == issue["function"])
+        body = fn.body[1:] if fn.body and isinstance(fn.body[0], ast.Expr) and isinstance(getattr(fn.body[0], "value", None), ast.Constant) else fn.body
+        first = body[0] if body else None
+        ok = (isinstance(first, ast.Assert) and isinstance(first.test, ast.Call) and getattr(first.test.func, "id", "") == "isinstance"
+              and len(first.test.args) == 2 and getattr(first.test.args[0], "id", "") == issue["guard"]
+              and getattr(first.test.args[1], "id", "") == "str")
+    except (OSError, SyntaxError, StopIteration):
+        pass
+    record("rule 7 ISSUE-%d guard" % issue["number"], ok)
 
 # Rule 5: no new or renamed files under src/.
 tracked = subprocess.run(["git", "ls-files", "src"], capture_output=True, text=True).stdout.split()

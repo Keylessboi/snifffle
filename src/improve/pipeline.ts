@@ -35,7 +35,7 @@ export interface ImproveManifest {
 }
 
 /** Paths the building agent may not change: the tests' graders, the experiment, CI and this pipeline itself. */
-const FROZEN = [/^bench\//, /^\.github\//, /^src\/improve\//, /^test\/improve\.test\.ts$/, /^config\/godmode\.json$/, /^AGENTS\.md$/]
+const FROZEN = [/^bench\//, /^\.github\//, /^src\/improve\//, /^test\/(improve|longctx)\.test\.ts$/, /^config\/godmode\.json$/, /^AGENTS\.md$/]
 
 export function auditChange(files: string[], deletedTests: string[]): string[] {
   const problems = files.filter((f) => FROZEN.some((re) => re.test(f))).map((f) => `changed a frozen file: ${f}`)
@@ -117,7 +117,8 @@ export function verdict(base: ArmResult, cand: ArmResult): { better: boolean; wh
   const costRatio = base.costUsd > 0 ? cand.costUsd / base.costUsd : 1
   const why = `score ${(100 * cand.meanScore).toFixed(1)}% vs ${(100 * base.meanScore).toFixed(1)}% now, ` +
     `${cand.passes}/${cand.runs} vs ${base.passes}/${base.runs} tasks fully passed, cost $${cand.costUsd.toFixed(3)} vs $${base.costUsd.toFixed(3)}`
-  const clearlyBetter = gain >= 0.05 || cand.passes > base.passes
+  // One extra full pass in six single runs is within run-to-run noise (LONGCTX-2 calibration), so it takes two.
+  const clearlyBetter = gain >= 0.05 || (cand.passes >= base.passes + 2 && gain >= 0)
   const sameButCheaper = gain >= -0.02 && cand.passes >= base.passes && costRatio <= 0.8
   if (clearlyBetter && costRatio > 2) return { better: false, why: `${why}: better, but more than twice the cost` }
   if (clearlyBetter) return { better: true, why }
@@ -140,7 +141,11 @@ function merge(base: Record<string, any>, over: Record<string, any>): Record<str
   return out
 }
 
-export interface RunOptions { finding: Finding; exec?: Exec; log?: (line: string) => void; now?: number; tasks?: number; root?: string }
+export interface RunOptions { finding: Finding; exec?: Exec; log?: (line: string) => void; now?: number; tasks?: number; root?: string; level?: number; pressure?: string }
+
+/** Task difficulty and context pressure for the long-session experiment (see LONGCTX-2 in the notebook). */
+export const LONGCTX_LEVEL = 3
+export const LONGCTX_PRESSURE = "auto32k"
 
 /** Research, build, test, then record a proposal for the owner. Returns the proposal or why it stopped. */
 export async function runImprove(options: RunOptions): Promise<Proposal | string> {
@@ -216,11 +221,13 @@ export async function runImprove(options: RunOptions): Promise<Proposal | string
     log("[4/5] testing against the current harness on long-session tasks")
     setStatus("testing")
     const suite = join(work, "suite")
-    const made = await exec("python3", [join(ROOT, "bench", "longctx", "make.py"), "--suite", suite, "--count", String(options.tasks ?? 4)])
+    const made = await exec("python3", [join(ROOT, "bench", "longctx", "make.py"), "--suite", suite, "--count", String(options.tasks ?? 6),
+      "--level", String(options.level ?? LONGCTX_LEVEL)])
     if (made.code !== 0) return fail(`could not make the test tasks: ${made.stderr.slice(-300)}`)
     const config = loadConfig()
     const model = `${config.primary.providerID}/${config.primary.id}`
-    const pressure = readdirSync(join(ROOT, "bench", "longctx", "arms", "auto32k")).map((f) => join(ROOT, "bench", "longctx", "arms", "auto32k", f))
+    const armDir = join(ROOT, "bench", "longctx", "arms", options.pressure ?? LONGCTX_PRESSURE)
+    const pressure = readdirSync(armDir).sort().map((f) => join(armDir, f))
     const arm = (files: string[]) => files.flatMap((f) => ["--profile-file", f])
     const base = `IMPROVE-${finding.id}-${stamp}-base`
     const cand = `IMPROVE-${finding.id}-${stamp}-cand`

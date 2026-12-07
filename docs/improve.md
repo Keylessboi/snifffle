@@ -57,12 +57,15 @@ The yes starts `gm improve run ID`. Its log is `<state>/improve/ID/run.log`, and
    - It is given every earlier tested attempt and its numbers (`<state>/improve/library/index.json`), and may not
      repeat a rejected approach without saying why it differs. Each attempt, adopted or not, is added to this library,
      an idea taken from Harness^2 (arXiv 2610.14224).
-   - An audit rejects any change to `bench/`, `.github/`, `src/improve/`, `config/godmode.json`, `AGENTS.md`, or to
-     existing tests where lines are removed. The tests are then run again with the switch on.
+   - An audit rejects any change to `bench/`, `.github/`, `src/improve/`, `config/godmode.json`, `AGENTS.md`,
+     `test/improve.test.ts` and `test/longctx.test.ts`, or to existing tests where lines are removed. The tests are
+     then run again with the switch on.
 4. Where the finding has an experiment, it runs the current harness and the fix on the same freshly generated tasks.
-   Forgetting uses `bench/longctx`, where rules and values are stated once, at the start of a long session, and graded
-   by hidden checks. The fix is proposed only if its score is at least 5 points higher (or more tasks fully pass) at
-   no more than twice the cost, or if it scores the same (within 2 points, no fewer full passes) at 20% or more less
+   Forgetting uses `bench/longctx` at level 3: rules and values are stated once, early issues change some of the
+   values, and issues are revealed one at a time as each is fixed, so the session is long and cannot be done in one
+   batch. Both arms run with OpenCode's compaction at a 32K context limit, six tasks each, graded by hidden checks.
+   The fix is proposed only if its score is at least 5 points higher (or at least two more tasks fully pass, with no
+   lower score) at no more than twice the cost, or if it scores the same (within 2 points, no fewer full passes) at 20% or more less
    cost.
 
 ## 4. Propose
@@ -80,7 +83,7 @@ With the results in hand it asks again, in the next session or in `gm improve`:
 ## Limits
 
 - Detectors are simple rules; they will miss problems and sometimes flag a session that was fine.
-- The experiments are small (four tasks per arm by default), so only large differences show. A proposal states its
+- The experiments are small (six tasks per arm by default), so only large differences show. A proposal states its
   numbers so you can judge them.
 - The improvement agent edits a copy, but its tests and the experiment run on this machine and cost real tokens
   (within your task caps).

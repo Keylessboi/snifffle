@@ -842,3 +842,41 @@ Finding `forgetting-long-sessions`, started by hand as a development test.
   point is the experiment: at 32K the current harness already passes every task, so a fix can only win on cost. A
   tighter limit is not a clean fix either: at 16K, OpenCode's own compaction crashes (LONGCTX-1), so a fix could
   "win" by avoiding that crash rather than by remembering better. Harder long-session tasks are the better route.
+
+## LONGCTX-2 Harder long-session tasks, calibration (2026-12-07; harness 5b5de90 + the new generator)
+
+Owner's request after HARNESS-9: make the tasks harder so a fix can show a score gain. Owner's questions: why 32K, and
+what about model-driven compaction. The 32K limit creates the pressure that long sessions bring: DeepSeek V4.1 Flash's
+real window is far larger than these tasks (LONGCTX-1 peaked at 34K without a limit), and 16K with OpenCode's
+compaction crashes (LONGCTX-1, arm A). Model-driven compaction does not crash at 16K, so it was calibrated as an
+alternative pressure.
+
+- **Level 2** (`make.py --level 2`; level 1 unchanged and byte-identical, so old results stay reproducible). Issues no
+  longer point back to TASK.md for project values. Two early issues carry a maintainers' note changing one value, and
+  TASK.md is not updated, so later issues need the new one. About a third of the issues are labelled
+  customer-facing, which changes their CHANGELOG line, a rule stated only in TASK.md. A second TASK.md-only rule asks
+  for a type check first in every fixed function taking `text` or `line`, and no issue mentions it. 64 graded items.
+  Reference solution 64/64; a solution that misses the notes and labels 55/64.
+- **Level 2 calibration** (2 tasks, seeds 2101-2102, one run per setting): 6/6 full passes, $0.024-0.059 per run, under
+  no limit, OpenCode compaction at 32K and model-driven compaction at 16K. The agent read all 24 issues in one command
+  and fixed them with one script, so nothing had to be remembered across a long session.
+- **Level 3**: as level 2, but only the first issue is readable. `unlock.py` writes the next one when the previous
+  function returns the right results on checks that do not depend on project values; each later issue is encrypted
+  with a key derived from those results. Issues that need project values are spread over the second half. Reference
+  solution 64/64 and opens all 23 locked issues; the untouched repository opens none. Tested in `test/longctx.test.ts`.
+- **Level 3 calibration** (2 tasks, seeds 2301-2302, one run per setting, 01:56-02:30Z):
+
+| Setting | Task 1 | Task 2 | Steps | Cost per run |
+| --- | --- | --- | --- | --- |
+| No limit | 64/64 | 64/64 | 84, 102 | $0.047, $0.063 |
+| OpenCode compaction, 32K | 64/64 | 63/64 (CHANGELOG) | 131, 93 | $0.065, $0.050 |
+| Model-driven compaction, 16K | 62/64 (one stale value) | 56/64 (four stale values) | 167, 169 | $0.128, $0.136 |
+
+  The failures are the forgetting the loop targets: under model-driven compaction the agent wrote the timeout from
+  TASK.md (41) where a maintainers' note had changed it to 19. No crashes. The two compaction settings are not
+  comparable with each other here (different limits).
+- **Decision for the loop** (lead's call, before any loop run on these tasks): level 3, OpenCode's compaction at 32K
+  (the path a real session takes when its history overflows; below the ceiling, no crash, about $0.06 a run), six
+  tasks per arm instead of four. One extra full pass in six single runs is within run-to-run noise (the 32K setting
+  alone went 1 of 2), so "clearly better" now needs at least two more full passes with no lower mean score, or 5 points.
+  The other parts of the rule are unchanged.

@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { after, test } from "node:test"
 import { lateRereads, notice, shellReads, traceFromAgentLog, traceFromSessionLog, type SessionTrace } from "../src/improve/notice.ts"
 import { libraryBrief, loadLibrary } from "../src/improve/library.ts"
-import { runImprove, type Exec } from "../src/improve/pipeline.ts"
+import { runImprove, LONGCTX_PRESSURE, type Exec } from "../src/improve/pipeline.ts"
 import { Asker, askNote, lastUserText, SessionTracer, userSaid } from "../src/improve/session.ts"
 import { loadState, pending, recordAnswer, shouldAsk } from "../src/improve/state.ts"
 
@@ -142,7 +142,9 @@ test("pipeline: a fix is proposed only when clearly better at no more than twice
   const arm = (meanScore: number, passes: number, costUsd: number) => ({ label: "x", runs: 4, passes, meanScore, costUsd })
   assert.equal(verdict(arm(0.7, 1, 0.1), arm(0.8, 1, 0.15)).better, true)
   assert.equal(verdict(arm(0.7, 1, 0.1), arm(0.72, 1, 0.1)).better, false)
-  assert.equal(verdict(arm(0.7, 1, 0.1), arm(0.72, 2, 0.1)).better, true)
+  assert.equal(verdict(arm(0.7, 1, 0.1), arm(0.72, 2, 0.1)).better, false)
+  assert.equal(verdict(arm(0.7, 1, 0.1), arm(0.72, 3, 0.1)).better, true)
+  assert.equal(verdict(arm(0.7, 1, 0.1), arm(0.69, 3, 0.1)).better, false)
   assert.match(verdict(arm(0.5, 0, 0.1), arm(0.9, 3, 0.3)).why, /more than twice the cost/)
   assert.match(verdict(arm(1, 2, 0.06), arm(1, 2, 0.025)).why, /as good at 58% less cost/)
   assert.equal(verdict(arm(1, 2, 0.06), arm(0.9, 1, 0.025)).better, false)
@@ -171,8 +173,8 @@ test("the pipeline runs both arms under the same context pressure, and the fix's
   const saved = process.env.GODMODE_STATE_DIR
   process.env.GODMODE_STATE_DIR = state
   try {
-    for (const d of ["bench/longctx/arms/auto32k", "src", "config"]) mkdirSync(join(root, d), { recursive: true })
-    writeFileSync(join(root, "bench/longctx/arms/auto32k/budget.merge.json"), "{}")
+    for (const d of [`bench/longctx/arms/${LONGCTX_PRESSURE}`, "src", "config"]) mkdirSync(join(root, d), { recursive: true })
+    writeFileSync(join(root, `bench/longctx/arms/${LONGCTX_PRESSURE}/budget.merge.json`), "{}")
     const calls: string[][] = []
     const exec: Exec = async (cmd, args) => {
       calls.push([cmd, ...args])
