@@ -67,7 +67,8 @@ The yes starts `gm improve run ID`. Its log is `<state>/improve/ID/run.log`, and
 4. Where the finding has an experiment, it runs the current harness and the fix on the same freshly generated tasks.
    Forgetting uses `bench/longctx` (level 3): long sessions in which facts given early are needed much later. The
    details are in the held-out notebook (LONGCTX-2). Both arms run with OpenCode's compaction at a 32K context
-   limit, six tasks each, graded by hidden checks. The fix is proposed only if its score is at least 5 points higher
+   limit, six tasks each, graded by hidden checks. The arms take turns task by task (which goes first alternates),
+   and costs are compared at one price level, since the provider's prices double in peak hours. The fix is proposed only if its score is at least 5 points higher
    (or at least two more tasks fully pass, with no lower score) at no more than twice the cost, or if it scores the
    same (within 2 points, no fewer full passes) at 20% or more less cost.
 

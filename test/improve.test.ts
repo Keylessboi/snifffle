@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { after, test } from "node:test"
 import { lateRereads, notice, shellReads, traceFromAgentLog, traceFromSessionLog, type SessionTrace } from "../src/improve/notice.ts"
 import { libraryBrief, loadLibrary } from "../src/improve/library.ts"
-import { runImprove, realExec, HELD_OUT, LONGCTX_PRESSURE, type Exec } from "../src/improve/pipeline.ts"
+import { runImprove, realExec, flatCost, verdict, HELD_OUT, LONGCTX_PRESSURE, type Exec } from "../src/improve/pipeline.ts"
 import { Asker, askNote, lastUserText, SessionTracer, userSaid } from "../src/improve/session.ts"
 import { collectTraces, loadState, pending, recordAnswer, shouldAsk } from "../src/improve/state.ts"
 
@@ -138,7 +138,6 @@ test("pipeline: the audit rejects frozen files, weakened tests and a missing man
 })
 
 test("pipeline: a fix is proposed only when clearly better at no more than twice the cost", async () => {
-  const { verdict } = await import("../src/improve/pipeline.ts")
   const arm = (meanScore: number, passes: number, costUsd: number) => ({ label: "x", runs: 4, passes, meanScore, costUsd })
   assert.equal(verdict(arm(0.7, 1, 0.1), arm(0.8, 1, 0.15)).better, true)
   assert.equal(verdict(arm(0.7, 1, 0.1), arm(0.72, 1, 0.1)).better, false)
@@ -184,6 +183,11 @@ test("the pipeline runs both arms under the same context pressure, and the fix's
         writeFileSync(join(repo, "IMPROVE.json"), JSON.stringify({ summary: "Keeps rules.", scope: "universal", evidence: "late re-reads of TASK.md", enable: { x: { on: true } }, profileFiles: ["extra/notes.json"] }))
       }
       if (cmd === "git" && args.includes("status")) return { code: 0, stdout: "?? IMPROVE.json\n?? src/context/notes.ts\n M src/plugin/index.ts\n", stderr: "" }
+      if (cmd === "python3" && args.includes("--suite")) {
+        const suite = args[args.indexOf("--suite") + 1]!
+        mkdirSync(suite, { recursive: true })
+        writeFileSync(join(suite, "tasks.json"), JSON.stringify([{ repo: "t1" }, { repo: "t2" }]))
+      }
       return { code: 0, stdout: "", stderr: "" }
     }
     const finding = notice([forgetful("a"), forgetful("b")], NOW)[0]!
@@ -194,10 +198,13 @@ test("the pipeline runs both arms under the same context pressure, and the fix's
     assert.ok(build.includes("--verify-ro") && build.includes(modules), "the check gets the copy's dev tools read-only")
     assert.doesNotMatch(build[build.indexOf("--verify") + 1]!, /npm (ci|install)/, "the check has no network, so it must not install")
     const trials = calls.filter((c) => c.includes("trial"))
-    assert.equal(trials.length, 2)
+    assert.equal(trials.length, 4)
     const files = (c: string[]) => c.flatMap((a, i) => (c[i - 1] === "--profile-file" ? [a.replace(/^.*\//, "")] : []))
     assert.deepEqual(files(trials[0]!), ["budget.merge.json"])
     assert.deepEqual(files(trials[1]!), ["budget.merge.json", "notes.json"])
+    // Arms alternate which goes first, one task at a time.
+    const order = trials.map((c) => `${c[c.indexOf("--tasks") + 1]!.replace(/^.*\//, "")} ${c[c.indexOf("--label") + 1]!.replace(/^.*-/, "")}`)
+    assert.deepEqual(order, ["task-1.json base", "task-1.json cand", "task-2.json cand", "task-2.json base"])
     assert.ok(trials[0]![1]!.startsWith(root) && !trials[1]![1]!.startsWith(join(root, "src")), "base arm uses the current harness, candidate the copy")
     const lib = loadLibrary(join(state, "improve"))
     assert.equal(lib.length, 1)
@@ -260,4 +267,16 @@ test("traces leave out the loop's own experiment runs", () => {
     if (label) writeFileSync(join(root, "runs", run, "label"), label)
   }
   assert.deepEqual(collectTraces(root).map((t) => t.id.split("/")[0]).sort(), ["r3", "r4"])
+})
+
+test("arms are compared at equal prices, not at whatever hour each ran", () => {
+  const step = (input: number, read: number, output: number) => JSON.stringify({ type: "step_finish", part: { tokens: { input, output, reasoning: 0, cache: { read, write: 0 } } } })
+  const log = [step(1_000_000, 0, 0), "not json", step(0, 1_000_000, 1_000_000)].join("\n")
+  assert.ok(Math.abs(flatCost(log, "deepseek-v4.1-flash")! - (0.15 + 0.003 + 0.6)) < 1e-9)
+  assert.equal(flatCost(log, "unknown-model"), null)
+  // Loop run 5: the base arm ran in the 2x peak window, the fix after it. Billed 44% cheaper, 12% dearer at equal prices.
+  const arm = (costUsd: number, flatCostUsd: number) => ({ label: "x", runs: 6, passes: 6, meanScore: 1, costUsd, flatCostUsd })
+  const v = verdict(arm(0.336, 0.168), arm(0.188, 0.188))
+  assert.equal(v.better, false)
+  assert.match(v.why, /\$0\.188 vs \$0\.168 at equal prices \(billed \$0\.188 vs \$0\.336\)/)
 })

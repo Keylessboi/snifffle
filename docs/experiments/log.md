@@ -904,3 +904,25 @@ alternative pressure.
   already staged (as in run 4) were not seen. It now compares with HEAD.
 - **Library.** Run 4's record kept its summary; the sentence of evidence that quoted the benchmark was removed by the
   lead, so the next builder does not inherit it.
+
+## HARNESS-11 Loop run 5: a proposal withdrawn; the clock had decided it (2026-12-07)
+
+- **Run 5** (03:10-04:27Z, harness 6eee7f4, first run with the held-out experiment). The building agent saw no
+  benchmark files; its fix is generic. Off by default, it pins the original task and quoted rule lines in the system
+  prompt once a request passes 48K tokens, rebuilt at each compaction, and answers a late re-read with a pointer to the
+  earlier result (or only the changed lines) when that result is still in context. Its evidence cites only real
+  sessions. Experiment: level 3, six tasks per arm, 32K limit. Both arms 6/6 at 100%. The pipeline recorded $0.188 vs
+  $0.336 ("as good at 44% less cost") and proposed an upstream PR.
+- **Lead audit: not a real saving.** The fix's runs took more steps (median about 130 vs 100) and used at least as
+  many tokens. The harness's price table doubles DeepSeek V4.1 Flash prices on weekdays 01:00-04:00 and 06:00-10:00
+  UTC. The base arm ran 03:29-03:57 (peak), the fix 03:57-04:27 (not). The same tokens at one price: $0.188 vs
+  $0.168, the fix 12% dearer. **Withdrawn** before it reached the owner; the library records it as rejected with the
+  corrected numbers. Its 48K threshold is above the experiment's 32K limit, so the pinned brief may never have
+  appeared; only its re-read pointers were exercised (its memory tool was called in 2 of 6 runs).
+- **Fix: equal prices.** Arms are compared on what their tokens cost at the base price (`flatCost`), with the billed
+  figures shown beside them. Tested on this run's numbers.
+- **Fix: arms take turns.** One task at a time, alternating which arm goes first (as LONGCTX-1 did), so neither arm
+  owns an hour of the day.
+- **Note for earlier entries.** LONGCTX-2's calibration ran 01:40-02:30Z on a Monday, inside the peak window: its costs
+  are billed at 2x. All its settings ran in the same window, so its comparisons hold; set against LONGCTX-1 (a
+  Sunday), halve them.

@@ -6,6 +6,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { openRunLog } from "../runlog.ts"
+import { cleanTokens, computeCost, FALLBACK_CATALOG } from "../budget/pricing.ts"
 import { loadConfig } from "../shared/config.ts"
 import { stateDir } from "../shared/paths.ts"
 import type { Finding } from "./notice.ts"
@@ -85,17 +86,46 @@ export function buildTask(finding: Finding): string {
   ].join("\n")
 }
 
-export interface ArmResult { label: string; runs: number; passes: number; meanScore: number; costUsd: number }
+export interface ArmResult {
+  label: string; runs: number; passes: number; meanScore: number; costUsd: number
+  /** Cost of the same tokens at one price level, with time-of-day multipliers left out; null when not computable. */
+  flatCostUsd?: number | null
+}
+
+/**
+ * What a run's tokens cost at the base price. Recorded costs carry the time-of-day multiplier (2x in peak hours),
+ * so two arms run an hour apart can differ by 2x for the same work (loop run 5). Arms are compared on this instead.
+ */
+export function flatCost(agentLog: string, modelId: string): number | null {
+  const cost = FALLBACK_CATALOG.find((m) => m.id === modelId)?.cost
+  if (!cost) return null
+  let total = 0
+  for (const line of agentLog.split("\n")) {
+    if (!line.includes("step_finish")) continue
+    let e: { type?: string; part?: { tokens?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } } } }
+    try { e = JSON.parse(line) } catch { continue }
+    const t = e.type === "step_finish" ? e.part?.tokens : undefined
+    if (!t) continue
+    const c = computeCost({ ...cost, multipliers: [] }, cleanTokens({ input: t.input, output: t.output, reasoning: t.reasoning, cacheRead: t.cache?.read, cacheWrite: t.cache?.write }), 0)
+    if (c === null) return null
+    total += c
+  }
+  return total
+}
 
 /** Scores of a trial: pass count and cost from the run log, partial scores from each run's verify output. */
-export function armResult(label: string, root = stateDir()): ArmResult {
+export function armResult(label: string, root = stateDir(), modelId = loadConfig().primary.id): ArmResult {
   const log = openRunLog(join(root, "runs.sqlite"))
   try {
     const runs = log.list(500).filter((r) => r.label === label)
     const dirs = existsSync(join(root, "runs")) ? readdirSync(join(root, "runs")) : []
+    let flat: number | null = 0
     const scores = runs.map((r) => {
       // A run's folder is named by the time its round started, inside the run's own start and end.
       const dir = dirs.find((d) => { const t = Date.parse(d.slice(0, 24).replace(/^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, "$1:$2:$3.$4Z")); return t >= r.startedAt - 1000 && t <= r.endedAt })
+      let runFlat: number | null = null
+      try { if (dir) runFlat = flatCost(readFileSync(join(root, "runs", dir, "agent-1.jsonl"), "utf8"), modelId) } catch { /* no log */ }
+      flat = flat === null || runFlat === null ? null : flat + runFlat
       if (!dir) return r.success ? 1 : 0
       try {
         const text = readFileSync(join(root, "runs", dir, "agent-1.verify.log"), "utf8")
@@ -107,6 +137,7 @@ export function armResult(label: string, root = stateDir()): ArmResult {
       label, runs: runs.length, passes: runs.filter((r) => r.success).length,
       meanScore: scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0,
       costUsd: runs.reduce((a, r) => a + r.costUsd, 0),
+      flatCostUsd: runs.length ? flat : null,
     }
   } finally { log.close?.() }
 }
@@ -117,9 +148,13 @@ export function armResult(label: string, root = stateDir()): ArmResult {
  */
 export function verdict(base: ArmResult, cand: ArmResult): { better: boolean; why: string } {
   const gain = cand.meanScore - base.meanScore
-  const costRatio = base.costUsd > 0 ? cand.costUsd / base.costUsd : 1
+  // Compare the work at one price level when both arms allow it; recorded costs depend on the hour they ran in.
+  const flat = typeof base.flatCostUsd === "number" && typeof cand.flatCostUsd === "number" && base.flatCostUsd > 0
+  const [b, c] = flat ? [base.flatCostUsd!, cand.flatCostUsd!] : [base.costUsd, cand.costUsd]
+  const costRatio = b > 0 ? c / b : 1
   const why = `score ${(100 * cand.meanScore).toFixed(1)}% vs ${(100 * base.meanScore).toFixed(1)}% now, ` +
-    `${cand.passes}/${cand.runs} vs ${base.passes}/${base.runs} tasks fully passed, cost $${cand.costUsd.toFixed(3)} vs $${base.costUsd.toFixed(3)}`
+    `${cand.passes}/${cand.runs} vs ${base.passes}/${base.runs} tasks fully passed, cost $${c.toFixed(3)} vs $${b.toFixed(3)}` +
+    (flat ? ` at equal prices (billed $${cand.costUsd.toFixed(3)} vs $${base.costUsd.toFixed(3)})` : "")
   // One extra full pass in six single runs is within run-to-run noise (LONGCTX-2 calibration), so it takes two.
   const clearlyBetter = gain >= 0.05 || (cand.passes >= base.passes + 2 && gain >= 0)
   const sameButCheaper = gain >= -0.02 && cand.passes >= base.passes && costRatio <= 0.8
@@ -258,10 +293,19 @@ export async function runImprove(options: RunOptions): Promise<Proposal | string
     const arm = (files: string[]) => files.flatMap((f) => ["--profile-file", f])
     const base = `IMPROVE-${finding.id}-${stamp}-base`
     const cand = `IMPROVE-${finding.id}-${stamp}-cand`
-    await cli(ROOT, ["trial", "--tasks", join(suite, "tasks.json"), "--model", model, "--repeats", "1", "--allow-shell", "--label", base, ...arm(pressure)])
     // Both arms run under the same context pressure; the fix's own profile files come on top.
     const candFiles = [...pressure, ...(manifest.profileFiles ?? []).map((f) => resolve(repo, f))]
-    await cli(repo, ["trial", "--tasks", join(suite, "tasks.json"), "--model", model, "--repeats", "1", "--allow-shell", "--label", cand, ...arm(candFiles)])
+    // One task at a time, alternating which arm goes first, so neither arm owns an hour of the day: prices double in
+    // peak hours and the provider's speed drifts (loop run 5 ran its arms back to back and the clock decided).
+    let tasks: unknown[]
+    try { tasks = JSON.parse(readFileSync(join(suite, "tasks.json"), "utf8")) } catch { return fail("the task generator wrote no tasks.json") }
+    for (const [i, task] of tasks.entries()) {
+      const one = join(suite, `task-${i + 1}.json`)
+      writeFileSync(one, JSON.stringify([task]))
+      const runBase = () => cli(ROOT, ["trial", "--tasks", one, "--model", model, "--repeats", "1", "--allow-shell", "--label", base, ...arm(pressure)])
+      const runCand = () => cli(repo, ["trial", "--tasks", one, "--model", model, "--repeats", "1", "--allow-shell", "--label", cand, ...arm(candFiles)])
+      if (i % 2 === 0) { await runBase(); await runCand() } else { await runCand(); await runBase() }
+    }
     const v = verdict(armResult(base), armResult(cand))
     result = v.why
     if (!v.better) return fail(`tested, not adopted: ${v.why}`, "rejected")
