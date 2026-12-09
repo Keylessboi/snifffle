@@ -996,3 +996,19 @@ alternative pressure.
   reachable (a pinned brief, a ledger and digest, read receipts, masked stale reads). None beat the current harness;
   all cost more. The library tells each new builder this, yet the builders keep converging on the same family. The
   next step is the owner's: keep the finding open, or close it until new evidence arrives.
+
+## HARNESS-16 Loop run 10: a sixth forgetting fix, rejected (2026-12-09)
+
+- **Run 10** (18:48-20:20Z, harness d4501df, the owner's go-ahead to keep going until the budget limit; the driver's
+  log calls it "run 7" through a counting slip, since fixed). The fix, off by default, puts a capped set of salient
+  lines, quoted verbatim from the messages a compaction drops, into the placeholder that replaces them, so rules and
+  exact values survive the drop without a re-read. The builder named the five earlier attempts and argued this one
+  differs: no standing text, no new tool, nothing rewritten except the placeholder. Audit: no benchmark terms.
+- **Result:** 74.0% vs 79.2%, 1/6 vs 0/6 fully passed, $0.497 vs $0.364 at equal prices (37% dearer). Per task
+  (base, fix): 0.922/0.797, 0.094/1, 0.922/0.859, 0.938/0.875, 0.938/0.047, 0.938/0.859: one win, five losses.
+  **Not adopted**, correctly.
+- **Early stops in both arms.** One base run ended after 30 steps (0.094) and one fix run after 10 (0.047), each
+  stopping with work left. Run 7's withdrawn proposal came from the same kind of stop. They cancel here, but they are
+  noise the paired verdict has to absorb; they are worth their own look.
+- **Driver slip.** The unattended driver paused after this run because its check for a proposal also matched "not
+  proposed". Fixed; run 11 started at 20:20Z with the estimate at 13.4% of the month.
