@@ -980,3 +980,19 @@ alternative pressure.
   A one-task smoke trial (level 1) with the setting passed at full score (17 steps, $0.009).
 - **Budget.** The harness has had no live usage reading (no Go key configured on this machine), so it estimates from its own
   ledger: 12.0% of the month before and after this run (the ledger misses 189 requests with no known price).
+
+## HARNESS-15 Loop run 9: tested and rejected; the build no longer stalls (2026-12-09)
+
+- **Run 9** (16:20-18:44Z, harness 58b9c6c, the owner's go-ahead). Research and build took 28 minutes, against 2h14m
+  in run 7 and a stalled 90 in run 8. The fix, off by default, replaces stale file reads in the outgoing history (a
+  file read again later, or followed by several newer reads) with a short pointer that keeps the head, tail and
+  rule lines, at rare checkpoints and just after a compaction, and adds a tool that returns the exact text. Audit: no
+  benchmark terms in the change or its evidence.
+- **Result:** 86.7% vs 89.8%, 0/6 vs 1/6 fully passed, $0.474 vs $0.416 at equal prices. Per task (base, fix):
+  0.859/0.922, 1/0.859, 0.875/0.766, 0.875/0.906, 0.906/0.859, 0.875/0.891: three wins, three losses, a lower mean
+  and 14% more cost. **Not adopted**, correctly; no lead correction needed.
+- **The pressure holds.** The current harness again missed graded items in 5 of 6 tasks (0.859-0.906), as in run 7.
+- **Pattern across runs 5-9.** Four tested fixes for forgetting, each a variant of keeping earlier reads or rules
+  reachable (a pinned brief, a ledger and digest, read receipts, masked stale reads). None beat the current harness;
+  all cost more. The library tells each new builder this, yet the builders keep converging on the same family. The
+  next step is the owner's: keep the finding open, or close it until new evidence arrives.
