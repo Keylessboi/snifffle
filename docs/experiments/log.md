@@ -977,6 +977,6 @@ alternative pressure.
   could finish. The existing 60 s header timeout does not cover a stream that stops after the headers arrive.
 - **Fix.** Agent profiles now also set OpenCode's `chunkTimeout` (time between streamed chunks) to 3 minutes for both
   providers, so a stall costs minutes rather than the whole build.
-  A one-task smoke trial with the setting passed (64/64, 17 steps, $0.009).
+  A one-task smoke trial (level 1) with the setting passed at full score (17 steps, $0.009).
 - **Budget.** The harness has had no live usage reading (no Go key configured on this machine), so it estimates from its own
   ledger: 12.0% of the month before and after this run (the ledger misses 189 requests with no known price).
