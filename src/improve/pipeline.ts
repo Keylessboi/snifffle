@@ -90,6 +90,8 @@ export interface ArmResult {
   label: string; runs: number; passes: number; meanScore: number; costUsd: number
   /** Cost of the same tokens at one price level, with time-of-day multipliers left out; null when not computable. */
   flatCostUsd?: number | null
+  /** Each task's score in the order the tasks ran; both arms run the same tasks in the same order. */
+  taskScores?: number[]
 }
 
 /**
@@ -117,7 +119,7 @@ export function flatCost(agentLog: string, modelId: string): number | null {
 export function armResult(label: string, root = stateDir(), modelId = loadConfig().primary.id): ArmResult {
   const log = openRunLog(join(root, "runs.sqlite"))
   try {
-    const runs = log.list(500).filter((r) => r.label === label)
+    const runs = log.list(500).filter((r) => r.label === label).sort((a, b) => a.startedAt - b.startedAt)
     const dirs = existsSync(join(root, "runs")) ? readdirSync(join(root, "runs")) : []
     let flat: number | null = 0
     const scores = runs.map((r) => {
@@ -138,8 +140,26 @@ export function armResult(label: string, root = stateDir(), modelId = loadConfig
       meanScore: scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0,
       costUsd: runs.reduce((a, r) => a + r.costUsd, 0),
       flatCostUsd: runs.length ? flat : null,
+      taskScores: scores,
     }
   } finally { log.close?.() }
+}
+
+/**
+ * A higher mean can come from one task where the current harness broke for another reason (loop run 7: one base run
+ * stopped itself after 41 steps). Task by task, the fix must win more tasks than it loses, and still be no worse
+ * with its single best task left out.
+ */
+export function pairedCheck(base: ArmResult, cand: ArmResult): { ok: boolean; why: string } {
+  const b = base.taskScores, c = cand.taskScores
+  if (!b || !c || b.length !== c.length || b.length === 0) return { ok: true, why: "" }
+  const diffs = c.map((x, i) => x - b[i])
+  const wins = diffs.filter((d) => d > 0.01).length, losses = diffs.filter((d) => d < -0.01).length
+  const rest = [...diffs].sort((x, y) => y - x).slice(1)
+  const restGain = rest.length ? rest.reduce((a, d) => a + d, 0) / rest.length : 0
+  if (wins <= losses) return { ok: false, why: `better on ${wins} tasks, worse on ${losses}: the gain is not across tasks` }
+  if (restGain < 0) return { ok: false, why: `without its best task the fix scores ${(100 * restGain).toFixed(1)} points lower: one task decides it` }
+  return { ok: true, why: "" }
 }
 
 /**
@@ -156,10 +176,13 @@ export function verdict(base: ArmResult, cand: ArmResult): { better: boolean; wh
     `${cand.passes}/${cand.runs} vs ${base.passes}/${base.runs} tasks fully passed, cost $${c.toFixed(3)} vs $${b.toFixed(3)}` +
     (flat ? ` at equal prices (billed $${cand.costUsd.toFixed(3)} vs $${base.costUsd.toFixed(3)})` : "")
   // One extra full pass in six single runs is within run-to-run noise (LONGCTX-2 calibration), so it takes two.
-  const clearlyBetter = gain >= 0.05 || (cand.passes >= base.passes + 2 && gain >= 0)
+  const mean = gain >= 0.05 || (cand.passes >= base.passes + 2 && gain >= 0)
+  const pair = pairedCheck(base, cand)
+  const clearlyBetter = mean && pair.ok
   const sameButCheaper = gain >= -0.02 && cand.passes >= base.passes && costRatio <= 0.8
   if (clearlyBetter && costRatio > 2) return { better: false, why: `${why}: better, but more than twice the cost` }
   if (clearlyBetter) return { better: true, why }
+  if (mean) return { better: false, why: `${why}: ${pair.why}` }
   if (sameButCheaper) return { better: true, why: `${why}: as good at ${Math.round(100 * (1 - costRatio))}% less cost` }
   return { better: false, why: `${why}: not clearly better` }
 }

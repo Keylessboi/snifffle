@@ -946,3 +946,23 @@ alternative pressure.
   both arms with model-driven compaction at 16K (`LONGCTX_PRESSURE = "model16k"`). That setting is off by default;
   a fix that wins there is evidence for tight budgets, not for the default, and every fix is opt-in anyway.
   `docs/improve.md`, which the building agent can read, now says only that the budget is tight.
+
+## HARNESS-13 Loop run 7: a proposal one task decided; the verdict now pairs tasks (2026-12-07)
+
+- **Run 7** (10:00-15:03Z, harness ea12c19, first run under model-driven compaction at 16K; started after the peak
+  window). The build took 2h14m. The fix, off by default, answers a re-read of a file already read with a short
+  receipt (path, size, hash, head and tail, and the rule lines of task files) or a diff if the file changed, and adds
+  a tool that returns the exact earlier content. Audit: no benchmark terms in the change or its evidence.
+- **Result as recorded:** 91.7% vs 80.5%, 2/6 vs 1/6 fully passed, $0.489 vs $0.463 at equal prices. The pipeline
+  proposed it.
+- **Lead audit: one task decided it.** Per task (base, fix): 0.875/0.844, 1/0.875, 0.156/1, 0.938/0.859,
+  0.969/0.922, 0.891/1. The fix won 2 tasks and lost 4. The third task's base run ended its turn after 41 steps and
+  two minutes, saying it was about to read the next issue: a premature stop, not forgetting. On the other five tasks
+  the fix scored 90.0% vs 93.4%. **Withdrawn** before it reached the owner; the library records it as rejected with
+  these numbers.
+- **The pressure works.** Under the new setting the current harness missed graded items in 5 of 6 tasks (scores
+  0.875-0.969 apart from the stopped run), so the experiment can now show a real gain.
+- **Fix: paired verdict.** Each arm's task scores are kept in run order. A higher mean counts only if the fix wins
+  more tasks than it loses and is no worse with its single best task left out. Tested on this run's numbers.
+- **Seen in passing:** a premature stop (the model ends its turn mid-task while saying what it will do next). One in
+  14 runs under this pressure so far; worth a detector of its own if it recurs.

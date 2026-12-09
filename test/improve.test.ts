@@ -150,6 +150,21 @@ test("pipeline: a fix is proposed only when clearly better at no more than twice
   assert.equal(verdict(arm(1, 2, 0.06), arm(1, 2, 0.055)).better, false)
 })
 
+test("pipeline: a higher mean that one task decides is not adopted (loop run 7's numbers)", async () => {
+  const { verdict } = await import("../src/improve/pipeline.ts")
+  const mk = (taskScores: number[], passes: number, costUsd: number) => ({ label: "x", runs: taskScores.length, passes, costUsd, flatCostUsd: costUsd,
+    meanScore: taskScores.reduce((a, b) => a + b, 0) / taskScores.length, taskScores })
+  const base = mk([0.875, 1, 0.1562, 0.9375, 0.9688, 0.8906], 1, 0.463)
+  const cand = mk([0.8438, 0.875, 1, 0.8594, 0.9219, 1], 2, 0.489)
+  const v = verdict(base, cand)
+  assert.equal(v.better, false)
+  assert.match(v.why, /better on 2 tasks, worse on 4/)
+  // The same gain spread across tasks passes.
+  assert.equal(verdict(mk([0.8, 0.8, 0.8, 0.8, 0.8, 0.8], 0, 0.4), mk([0.9, 0.9, 0.85, 0.9, 0.8, 0.9], 0, 0.4)).better, true)
+  // Wins on most tasks, but one task carries the mean.
+  assert.match(verdict(mk([0.9, 0.9, 0.9, 0.2, 0.9, 0.9], 0, 0.4), mk([0.92, 0.92, 0.92, 1, 0.5, 0.92], 0, 0.4)).why, /one task decides it/)
+})
+
 test("pipeline: the manifest needs a summary and a scope, and arm files stay inside the copy", async () => {
   const { readManifest, buildTask } = await import("../src/improve/pipeline.ts")
   const repo = tmp()
