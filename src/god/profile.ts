@@ -99,6 +99,13 @@ export interface AgentProfile {
 /** How long an agent waits for a provider's response headers before OpenCode retries. */
 export const HEADER_TIMEOUT_MS = 60_000
 
+/**
+ * How long an agent waits between streamed chunks before OpenCode retries. A stream that went quiet after its
+ * headers held one build agent for 82 minutes (loop run 8, HARNESS-14); the model streams its reasoning, so a
+ * healthy response is never silent this long.
+ */
+export const CHUNK_TIMEOUT_MS = 180_000
+
 const hostData = () => join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "opencode", "opencode.db")
 
 /** Copies credential rows with every renewal secret removed. Values are never logged. */
@@ -177,7 +184,7 @@ async function build(root: string, state: string, opencodeBin: string): Promise<
   // OpenCode's search tool needs a provider key or an interactive choice, which an unattended run cannot give,
   // so it is turned off; agents search by fetching keyless search pages instead (see gm-researcher).
   // A stalled provider cost one agent 300 s before its retry (PERF-1 audit); a minute is ample for headers.
-  const stall = { options: { headerTimeout: HEADER_TIMEOUT_MS } }
+  const stall = { options: { headerTimeout: HEADER_TIMEOUT_MS, chunkTimeout: CHUNK_TIMEOUT_MS } }
   writeFileSync(join(dirs.config!, "opencode", "opencode.jsonc"), JSON.stringify({
     $schema: "https://opencode.ai/config.json", websearch: false, provider: { opencode: stall, "opencode-go": stall },
   }, null, 2))

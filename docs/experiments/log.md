@@ -966,3 +966,17 @@ alternative pressure.
   more tasks than it loses and is no worse with its single best task left out. Tested on this run's numbers.
 - **Seen in passing:** a premature stop (the model ends its turn mid-task while saying what it will do next). One in
   14 runs under this pressure so far; worth a detector of its own if it recurs.
+
+## HARNESS-14 Loop run 8: a stalled stream ate the build (2026-12-09)
+
+- **Run 8** (10:48-12:32Z, harness 29bcd41, the owner's go-ahead after the deadline). Research finished; the
+  building agent made a change (an opt-in layer that shrinks old tool results once, leaving task files and recent
+  steps alone) but wrote no IMPROVE.json, so the audit rejected it and no experiment ran.
+- **Cause.** The building agent took only 32 steps. One request's stream went quiet after its headers; OpenCode
+  waited 82 minutes ("Timed out waiting for response data") before retrying, and the agent's time ran out before it
+  could finish. The existing 60 s header timeout does not cover a stream that stops after the headers arrive.
+- **Fix.** Agent profiles now also set OpenCode's `chunkTimeout` (time between streamed chunks) to 3 minutes for both
+  providers, so a stall costs minutes rather than the whole build.
+  A one-task smoke trial with the setting passed (64/64, 17 steps, $0.009).
+- **Budget.** The harness has had no live usage reading (no Go key configured on this machine), so it estimates from its own
+  ledger: 12.0% of the month before and after this run (the ledger misses 189 requests with no known price).
