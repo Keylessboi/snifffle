@@ -1012,3 +1012,29 @@ alternative pressure.
   noise the paired verdict has to absorb; they are worth their own look.
 - **Driver slip.** The unattended driver paused after this run because its check for a proposal also matched "not
   proposed". Fixed; run 11 started at 20:20Z with the estimate at 13.4% of the month.
+
+## HARNESS-17 Loop run 11: a proposal withdrawn after a re-test; the verdict now confirms (2026-12-09)
+
+- **Run 11** (20:20-22:04Z, harness d4501df). The fix, off by default, adds a tool that searches the full earlier
+  history, compacted parts included, for exact text, paths or names, so the model can look a fact up instead of
+  re-reading a file. Audit: no benchmark terms. The pipeline proposed it: 90.9% vs 75.3%, 1/6 vs 0/6 fully passed,
+  $0.505 vs $0.438 at equal prices.
+- **Lead audit.** Per task (base, fix): 0.797/0.938, 0.938/1, 0.938/0.875, 0.922/0.938, 0.859/0.875, 0.063/0.828.
+  The last base run fixed the first issue, declared itself done and stopped after 7 steps, at about 10K tokens,
+  before any compaction, so the fix cannot have caused the gap. Without that task the fix gains 3.4 points (4 wins,
+  1 loss), under the 5-point bar; it is the same failure that decided run 7.
+- **Re-test on fresh tasks.** Every loop run so far used the generator's default seeds (1001-1006). The same fix and
+  the same current harness ran again on seeds 2001-2006, same alternating order: 94.5% vs 94.0%, 2/6 vs 3/6 fully
+  passed, 3 wins and 3 losses, $0.558 vs $0.605. **Withdrawn** (proposal kept as proposal.withdrawn.json; library
+  entry set to rejected). The fresh seeds were easier for the current harness (94.0% against 75-90% on 1001-1006).
+- **The verdict had a gap.** Pooled over all twelve tasks the fix still "wins", 92.7% vs 84.6%, because the one
+  7-step run carries 6.4 of the 8.1 points. The paired check only asked that the gain stay at or above zero
+  without the best task. It now asks that the gain clear the same bar the mean had to clear (5 points, or zero when
+  the fix wins by two more full passes). With that rule run 11 is rejected on its first six tasks (3.4 points).
+- **Confirmation built in.** A fix that passes on the first six tasks now runs on six fresh ones (seeds from 2001)
+  and must pass on all twelve together. It costs one more experiment, only when a proposal is in sight.
+- **Early stops.** Runs that end themselves with work left now appear in about one in twelve trials (runs 7, 10,
+  11), in either arm. They are the main noise in this experiment.
+- **Pacing.** The unattended driver no longer starts a run within two hours of a weekday peak-price window, so a
+  run is not billed double halfway through. Estimate after run 11 and the re-test: 15.6% of the month; the driver
+  stops at 17%.

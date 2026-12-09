@@ -69,9 +69,10 @@ The yes starts `gm improve run ID`. Its log is `<state>/improve/ID/run.log`, and
    details are in the held-out notebook (LONGCTX-2). Both arms run under the same tight context budget (the
    setting is in the notebook), six tasks each, graded by hidden checks. The arms take turns task by task (which goes first alternates),
    and costs are compared at one price level, since the provider's prices double in peak hours. The fix is proposed only if its score is at least 5 points higher
-   (or at least two more tasks fully pass, with no lower score), it wins more tasks than it loses and is no worse
-   without its best task, at no more than twice the cost, or if it scores the
-   same (within 2 points, no fewer full passes) at 20% or more less cost.
+   (or at least two more tasks fully pass, with no lower score), it wins more tasks than it loses and still clears
+   that bar without its best task, at no more than twice the cost, or if it scores the
+   same (within 2 points, no fewer full passes) at 20% or more less cost. A fix that passes on the first six tasks
+   is run again on six fresh ones and must pass on all twelve together.
 
 ## 4. Propose
 

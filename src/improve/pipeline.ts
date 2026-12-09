@@ -147,10 +147,10 @@ export function armResult(label: string, root = stateDir(), modelId = loadConfig
 
 /**
  * A higher mean can come from one task where the current harness broke for another reason (loop run 7: one base run
- * stopped itself after 41 steps). Task by task, the fix must win more tasks than it loses, and still be no worse
- * with its single best task left out.
+ * stopped itself after 41 steps; run 11: after 7). Task by task, the fix must win more tasks than it loses, and with
+ * its single best task left out still gain at least `need` (the bar the mean had to clear).
  */
-export function pairedCheck(base: ArmResult, cand: ArmResult): { ok: boolean; why: string } {
+export function pairedCheck(base: ArmResult, cand: ArmResult, need = 0): { ok: boolean; why: string } {
   const b = base.taskScores, c = cand.taskScores
   if (!b || !c || b.length !== c.length || b.length === 0) return { ok: true, why: "" }
   const diffs = c.map((x, i) => x - b[i])
@@ -158,7 +158,7 @@ export function pairedCheck(base: ArmResult, cand: ArmResult): { ok: boolean; wh
   const rest = [...diffs].sort((x, y) => y - x).slice(1)
   const restGain = rest.length ? rest.reduce((a, d) => a + d, 0) / rest.length : 0
   if (wins <= losses) return { ok: false, why: `better on ${wins} tasks, worse on ${losses}: the gain is not across tasks` }
-  if (restGain < 0) return { ok: false, why: `without its best task the fix scores ${(100 * restGain).toFixed(1)} points lower: one task decides it` }
+  if (restGain < need) return { ok: false, why: `without its best task the fix gains ${(100 * restGain).toFixed(1)} points: one task decides it` }
   return { ok: true, why: "" }
 }
 
@@ -176,8 +176,9 @@ export function verdict(base: ArmResult, cand: ArmResult): { better: boolean; wh
     `${cand.passes}/${cand.runs} vs ${base.passes}/${base.runs} tasks fully passed, cost $${c.toFixed(3)} vs $${b.toFixed(3)}` +
     (flat ? ` at equal prices (billed $${cand.costUsd.toFixed(3)} vs $${base.costUsd.toFixed(3)})` : "")
   // One extra full pass in six single runs is within run-to-run noise (LONGCTX-2 calibration), so it takes two.
-  const mean = gain >= 0.05 || (cand.passes >= base.passes + 2 && gain >= 0)
-  const pair = pairedCheck(base, cand)
+  const byPasses = cand.passes >= base.passes + 2 && gain >= 0
+  const mean = gain >= 0.05 || byPasses
+  const pair = pairedCheck(base, cand, byPasses ? 0 : 0.05)
   const clearlyBetter = mean && pair.ok
   const sameButCheaper = gain >= -0.02 && cand.passes >= base.passes && costRatio <= 0.8
   if (clearlyBetter && costRatio > 2) return { better: false, why: `${why}: better, but more than twice the cost` }
@@ -186,6 +187,21 @@ export function verdict(base: ArmResult, cand: ArmResult): { better: boolean; wh
   if (sameButCheaper) return { better: true, why: `${why}: as good at ${Math.round(100 * (1 - costRatio))}% less cost` }
   return { better: false, why: `${why}: not clearly better` }
 }
+
+/** Two sets of trials of the same arm, read as one: 12 tasks instead of 6. */
+export function pooled(a: ArmResult, b: ArmResult): ArmResult {
+  const runs = a.runs + b.runs
+  const flat = typeof a.flatCostUsd === "number" && typeof b.flatCostUsd === "number" ? a.flatCostUsd + b.flatCostUsd : null
+  return {
+    label: `${a.label}+${b.label}`, runs, passes: a.passes + b.passes,
+    meanScore: runs ? (a.meanScore * a.runs + b.meanScore * b.runs) / runs : 0,
+    costUsd: a.costUsd + b.costUsd, flatCostUsd: flat,
+    taskScores: a.taskScores && b.taskScores ? [...a.taskScores, ...b.taskScores] : undefined,
+  }
+}
+
+/** Seeds of the confirming task set; the first set keeps the generator's default (1001 on). */
+export const CONFIRM_FIRST_SEED = 2001
 
 export interface Proposal {
   id: string
@@ -306,30 +322,44 @@ export async function runImprove(options: RunOptions): Promise<Proposal | string
     log("[4/5] testing against the current harness on long-session tasks")
     setStatus("testing")
     const suite = join(work, "suite")
-    const made = await exec("python3", [join(ROOT, "bench", "longctx", "make.py"), "--suite", suite, "--count", String(options.tasks ?? 6),
-      "--level", String(options.level ?? LONGCTX_LEVEL)])
-    if (made.code !== 0) return fail(`could not make the test tasks: ${made.stderr.slice(-300)}`)
     const config = loadConfig()
     const model = `${config.primary.providerID}/${config.primary.id}`
     const armDir = join(ROOT, "bench", "longctx", "arms", options.pressure ?? LONGCTX_PRESSURE)
     const pressure = readdirSync(armDir).sort().map((f) => join(armDir, f))
     const arm = (files: string[]) => files.flatMap((f) => ["--profile-file", f])
-    const base = `IMPROVE-${finding.id}-${stamp}-base`
-    const cand = `IMPROVE-${finding.id}-${stamp}-cand`
     // Both arms run under the same context pressure; the fix's own profile files come on top.
     const candFiles = [...pressure, ...(manifest.profileFiles ?? []).map((f) => resolve(repo, f))]
-    // One task at a time, alternating which arm goes first, so neither arm owns an hour of the day: prices double in
-    // peak hours and the provider's speed drifts (loop run 5 ran its arms back to back and the clock decided).
-    let tasks: unknown[]
-    try { tasks = JSON.parse(readFileSync(join(suite, "tasks.json"), "utf8")) } catch { return fail("the task generator wrote no tasks.json") }
-    for (const [i, task] of tasks.entries()) {
-      const one = join(suite, `task-${i + 1}.json`)
-      writeFileSync(one, JSON.stringify([task]))
-      const runBase = () => cli(ROOT, ["trial", "--tasks", one, "--model", model, "--repeats", "1", "--allow-shell", "--label", base, ...arm(pressure)])
-      const runCand = () => cli(repo, ["trial", "--tasks", one, "--model", model, "--repeats", "1", "--allow-shell", "--label", cand, ...arm(candFiles)])
-      if (i % 2 === 0) { await runBase(); await runCand() } else { await runCand(); await runBase() }
+    // One set of tasks: one task at a time, alternating which arm goes first, so neither arm owns an hour of the day:
+    // prices double in peak hours and the provider's speed drifts (loop run 5 ran its arms back to back and the clock decided).
+    const runSet = async (dir: string, tag: string, seed?: number): Promise<[string, string] | string> => {
+      const made = await exec("python3", [join(ROOT, "bench", "longctx", "make.py"), "--suite", dir, "--count", String(options.tasks ?? 6),
+        "--level", String(options.level ?? LONGCTX_LEVEL), ...(seed ? ["--first-seed", String(seed)] : [])])
+      if (made.code !== 0) return `could not make the test tasks: ${made.stderr.slice(-300)}`
+      let tasks: unknown[]
+      try { tasks = JSON.parse(readFileSync(join(dir, "tasks.json"), "utf8")) } catch { return "the task generator wrote no tasks.json" }
+      const base = `IMPROVE-${finding.id}-${stamp}${tag}-base`
+      const cand = `IMPROVE-${finding.id}-${stamp}${tag}-cand`
+      for (const [i, task] of tasks.entries()) {
+        const one = join(dir, `task-${i + 1}.json`)
+        writeFileSync(one, JSON.stringify([task]))
+        const runBase = () => cli(ROOT, ["trial", "--tasks", one, "--model", model, "--repeats", "1", "--allow-shell", "--label", base, ...arm(pressure)])
+        const runCand = () => cli(repo, ["trial", "--tasks", one, "--model", model, "--repeats", "1", "--allow-shell", "--label", cand, ...arm(candFiles)])
+        if (i % 2 === 0) { await runBase(); await runCand() } else { await runCand(); await runBase() }
+      }
+      return [base, cand]
     }
-    const v = verdict(armResult(base), armResult(cand))
+    const first = await runSet(suite, "")
+    if (typeof first === "string") return fail(first)
+    let v = verdict(armResult(first[0]), armResult(first[1]))
+    // A win on one set of six can rest on one run that stopped early for its own reasons (loop runs 7 and 11), so it
+    // must hold on six fresh tasks too, judged on all twelve together.
+    if (v.better) {
+      log("[4/5] confirming on fresh tasks")
+      const second = await runSet(join(work, "suite-confirm"), "-confirm", CONFIRM_FIRST_SEED)
+      if (typeof second === "string") return fail(second)
+      v = verdict(pooled(armResult(first[0]), armResult(second[0])), pooled(armResult(first[1]), armResult(second[1])))
+      v = { ...v, why: `${v.why} (12 tasks: 6, then 6 fresh)` }
+    }
     result = v.why
     if (!v.better) return fail(`tested, not adopted: ${v.why}`, "rejected")
   }

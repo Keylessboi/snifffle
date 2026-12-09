@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { after, test } from "node:test"
 import { lateRereads, notice, shellReads, traceFromAgentLog, traceFromSessionLog, type SessionTrace } from "../src/improve/notice.ts"
 import { libraryBrief, loadLibrary } from "../src/improve/library.ts"
-import { runImprove, realExec, flatCost, verdict, HELD_OUT, LONGCTX_PRESSURE, type Exec } from "../src/improve/pipeline.ts"
+import { runImprove, realExec, flatCost, verdict, pooled, HELD_OUT, LONGCTX_PRESSURE, type Exec, type ArmResult } from "../src/improve/pipeline.ts"
 import { Asker, askNote, lastUserText, SessionTracer, userSaid } from "../src/improve/session.ts"
 import { collectTraces, loadState, pending, recordAnswer, shouldAsk } from "../src/improve/state.ts"
 
@@ -294,4 +294,20 @@ test("arms are compared at equal prices, not at whatever hour each ran", () => {
   const v = verdict(arm(0.336, 0.168), arm(0.188, 0.188))
   assert.equal(v.better, false)
   assert.match(v.why, /\$0\.188 vs \$0\.168 at equal prices \(billed \$0\.188 vs \$0\.336\)/)
+})
+
+test("a first-set win must hold on fresh tasks, judged on all twelve (loop run 11's numbers)", () => {
+  const arm = (label: string, s: number[], passes: number, cost: number): ArmResult =>
+    ({ label, runs: s.length, passes, meanScore: s.reduce((a, b) => a + b, 0) / s.length, costUsd: cost, flatCostUsd: cost, taskScores: s })
+  const base1 = arm("b1", [0.7969, 0.9375, 0.9375, 0.9219, 0.8594, 0.0625], 0, 0.438)
+  const cand1 = arm("c1", [0.9375, 1, 0.875, 0.9375, 0.875, 0.8281], 1, 0.505)
+  assert.match(verdict(base1, cand1).why, /without its best task the fix gains 3\.4 points: one task decides it/,
+    "one base run stopped after 7 steps; the other five tasks gain 3.4 points")
+  const base2 = arm("b2", [1, 0.875, 1, 0.8594, 1, 0.9062], 3, 0.605)
+  const cand2 = arm("c2", [0.9219, 0.9375, 0.8906, 1, 0.9219, 1], 2, 0.558)
+  const both = [pooled(base1, base2), pooled(cand1, cand2)] as const
+  assert.equal(both[0].runs, 12)
+  assert.equal(both[1].taskScores!.length, 12)
+  assert.match(verdict(...both).why, /one task decides it/)
+  assert.equal(verdict(...both).better, false)
 })
