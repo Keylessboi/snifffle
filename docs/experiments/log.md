@@ -1038,3 +1038,16 @@ alternative pressure.
 - **Pacing.** The unattended driver no longer starts a run within two hours of a weekday peak-price window, so a
   run is not billed double halfway through. Estimate after run 11 and the re-test: 15.6% of the month; the driver
   stops at 17%.
+
+## HARNESS-18 Loop run 12: rejected; the driver stops at the budget line (2026-12-10)
+
+- **Run 12** (10:03-12:48Z, harness c9c52e2, the first run under the stricter verdict). The fix, off by default,
+  pins one quoted record of the task, later instructions, rule lines, the agent's own findings and the files already
+  read, once a request passes a share of the context budget. Audit: no benchmark terms.
+- **Result:** 85.7% vs 96.6%, 4/6 vs 3/6 fully passed, $0.532 vs $0.533 at equal prices. Per task (base, fix):
+  0.906/1, 1/1, 0.938/0.156, 1/1, 1/0.984, 0.953/0.984: two wins, one loss, three ties. **Not adopted**, correctly.
+  The one loss is a fix run that stopped itself after 28 steps; without it the arms are level. This time the early
+  stop hit the fix, the mirror of runs 7 and 11.
+- **Stop.** The estimate reached 17.32% of the month and the driver stopped, as set. Seven forgetting fixes have
+  been tested under real pressure (runs 5-12); none beat the current harness on more than one task's luck. Early
+  stops, about one trial in twelve in either arm, are now the largest source of noise and the next thing to study.
