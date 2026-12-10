@@ -1054,10 +1054,11 @@ alternative pressure.
 
 ## HARNESS-19 Staged work, image checks and GPU pass-through on desktop Linux (2026-12-10)
 
-- **Why.** The owner wants the harness to add neural texture compression to a game, both decoding on load and
-  decoding in the shader, on a Linux PC with an NVIDIA or AMD GPU. Runs 5-12 show the model loses its way in long
-  sessions and sometimes stops early, but does well on a short task with a check. So the harness should break a
-  long job into short checked ones, give checks a way to judge pixels, and reach a desktop GPU.
+- **Why.** The owner asked whether the harness is capable of large graphics changes on a Linux PC with an NVIDIA
+  or AMD GPU, in general rather than for one task. Runs 5-12 show the model loses its way in long sessions and
+  sometimes stops early, but does well on a short task with a check. So the harness should break a long job into
+  short checked ones, give checks a way to judge pixels, and reach a desktop GPU. Nothing here is specific to one
+  game or technique.
 - **`gm stages PLAN.json`.** One `solve` per stage; a stage that passes is applied and committed before the next;
   each stage's check also runs the earlier stages' checks; a stopped plan resumes at the stage that failed. Tested
   on a real git repository with a stand-in for `solve` (order, resume, failure, dirty tree, nothing applied).
@@ -1069,5 +1070,5 @@ alternative pressure.
   NVIDIA's proprietary driver. It now passes `/dev/dri` and NVIDIA's `/dev/nvidia*` nodes, and shares a Wayland
   socket only when there is one; without it, the sandbox runs headless (offscreen Vulkan, compute, benchmarks). The
   accelerated-display test still passes here; the NVIDIA path is tested only on a fake `/dev`, not on the hardware.
-- **Not done.** Nothing here has been run on the target PC or with a model. Whether the model can write the shader
-  decoder is open; the stages and checks make a failure visible and resumable, not less likely.
+- **Not done.** Nothing here has been run on the target PC or with a model. Whether the model can write hard
+  shader code is open; the stages and checks make a failure visible and resumable, not less likely.

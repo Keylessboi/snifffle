@@ -1,5 +1,5 @@
-// Image comparison for checks: does a compressed or re-rendered image still match its reference? Texture and
-// rendering work fails as wrong pixels, not failed tests, so a check needs a number for "close enough".
+// Image comparison for checks: does a converted or re-rendered image still match its reference? Graphics
+// work fails as wrong pixels, not failed tests, so a check needs a number for "close enough".
 // PNG (8 or 16 bits per channel, any color type, not interlaced) and binary PPM/PGM (8 or 16 bits); no dependencies.
 import { readFileSync } from "node:fs"
 import { deflateSync, inflateSync } from "node:zlib"
