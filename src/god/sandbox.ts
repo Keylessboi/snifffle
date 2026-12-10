@@ -2,7 +2,7 @@
 // (no home folder, no sudo through no_new_privs, no service sockets) and, for agents, inside a pasta
 // network namespace that reaches the internet but nothing listening on this machine.
 import { execFileSync } from "node:child_process"
-import { existsSync, realpathSync } from "node:fs"
+import { existsSync, readdirSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -16,7 +16,7 @@ export interface SandboxSpec {
   worktree: string
   /** "agent" gets internet access. "verify" runs agent-written code with no network at all. */
   kind: "agent" | "verify"
-  /** Give the process the graphics device and a Wayland connection. See gpuSocket(). */
+  /** Give the process the graphics devices (see gpuDevices()) and, when the host has one, a Wayland connection. */
   gpu?: boolean
   /** Mounted first, so the worktree and other mounts can sit inside these paths. */
   underlay?: Mount[]
@@ -53,7 +53,18 @@ const GPU_RUNTIME = "/run/gm-gpu"
 export function gpuSocket(env: NodeJS.ProcessEnv = process.env): string | null {
   const name = env.WAYLAND_DISPLAY ?? "wayland-0"
   const path = name.startsWith("/") ? name : join(env.XDG_RUNTIME_DIR ?? "", name)
-  return existsSync("/dev/dri") && path.startsWith("/") && existsSync(path) ? path : null
+  return gpuDevices().length && path.startsWith("/") && existsSync(path) ? path : null
+}
+
+/**
+ * The host's graphics devices: /dev/dri (Mesa drivers: AMD, Intel, and NVIDIA's open kernel module) and NVIDIA's
+ * proprietary nodes (/dev/nvidia0, nvidiactl, nvidia-uvm, nvidia-modeset, nvidia-caps). A desktop PC's GPU often has
+ * no display to share with the sandbox, and needs none: offscreen Vulkan, compute and frame-time benchmarks run headless.
+ */
+export function gpuDevices(dev = "/dev"): string[] {
+  let names: string[] = []
+  try { names = readdirSync(dev) } catch { return [] }
+  return names.filter((n) => n === "dri" || /^nvidia(\d+|ctl|-uvm|-uvm-tools|-modeset|-caps)$/.test(n)).sort().map((n) => join(dev, n))
 }
 
 const PASTA = ["--config-net", "--no-map-gw", "-t", "none", "-u", "none", "-T", "none", "-U", "none", "--quiet", "--"]
@@ -86,11 +97,13 @@ export function sandboxCommand(spec: SandboxSpec, command: string, args: string[
   const ro = (path: string) => { if (existsSync(path)) bwrap.push("--ro-bind", path, path) }
   for (const path of [join(home, ".local", "node"), join(home, ".local", "bin"), join(home, ".local", "lib")]) ro(path)
   for (const mount of spec.underlay ?? []) bwrap.push("--bind", mount.source, mount.target)
+  const socket = spec.gpu ? gpuSocket() : null
   if (spec.gpu) {
-    const socket = gpuSocket()
-    if (!socket) throw new Error("--gpu needs /dev/dri and a Wayland socket")
-    bwrap.push("--dev-bind", "/dev/dri", "/dev/dri", "--ro-bind", "/sys", "/sys",
-      "--dir", GPU_RUNTIME, "--ro-bind", socket, `${GPU_RUNTIME}/wayland-0`)
+    const devices = gpuDevices()
+    if (!devices.length) throw new Error("--gpu needs a graphics device (/dev/dri or /dev/nvidia*)")
+    for (const device of devices) bwrap.push("--dev-bind", device, device)
+    bwrap.push("--ro-bind", "/sys", "/sys", "--dir", GPU_RUNTIME)
+    if (socket) bwrap.push("--ro-bind", socket, `${GPU_RUNTIME}/wayland-0`)
   }
   // Read-only, so an agent cannot edit the harness, its policy or the spending cap.
   ro(projectRoot)
@@ -113,7 +126,8 @@ export function sandboxCommand(spec: SandboxSpec, command: string, args: string[
   for (const [key, value] of [["DO_NOT_TRACK", "1"], ["OMO_DISABLE_TELEMETRY", "1"], ["OMO_SEND_ANONYMOUS_TELEMETRY", "0"]]) bwrap.push("--setenv", key!, value!)
   for (const [key, value] of Object.entries(env)) if (value !== undefined && SAFE_ENV.test(key)) bwrap.push("--setenv", key, value)
   // After --clearenv, so these are the only display settings the process sees.
-  if (spec.gpu) bwrap.push("--setenv", "XDG_RUNTIME_DIR", GPU_RUNTIME, "--setenv", "WAYLAND_DISPLAY", "wayland-0")
+  if (spec.gpu) bwrap.push("--setenv", "XDG_RUNTIME_DIR", GPU_RUNTIME)
+  if (socket) bwrap.push("--setenv", "WAYLAND_DISPLAY", "wayland-0")
   const boxed = [...bwrap, "--", command, ...args]
   return spec.kind === "agent" ? ["pasta", [...PASTA, "bwrap", ...boxed]] : ["bwrap", boxed]
 }

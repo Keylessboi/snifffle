@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { copyAccessOnly, createProfile, destroyProfile, readAgentLedger, reapProfiles } from "../src/god/profile.ts"
 import { launch, runRound, type Launcher } from "../src/god/runner.ts"
-import { gpuSocket, parseMount, sandboxAvailable, sandboxCommand } from "../src/god/sandbox.ts"
+import { gpuDevices, gpuSocket, parseMount, sandboxAvailable, sandboxCommand } from "../src/god/sandbox.ts"
 
 process.env.GODMODE_STATE_DIR = mkdtempSync(join(tmpdir(), "gm-state-"))
 const skip = sandboxAvailable() ? false : "bubblewrap or pasta is not available"
@@ -287,4 +287,13 @@ test("a profile's agents may read the sandbox's read-only mounts, and nothing el
   assert.ok(out.indexOf("effect: deny") < out.indexOf("effect: allow"), "the allow comes after the general deny")
   assert.equal(allowReadOnlyDirs(md, []), md)
   assert.equal(allowReadOnlyDirs("no front matter", ["/opt"]), "no front matter")
+})
+
+test("--gpu finds Mesa and NVIDIA proprietary device nodes, and nothing else", () => {
+  const dev = mkdtempSync(join(tmpdir(), "gm-dev-"))
+  for (const n of ["dri", "nvidia0", "nvidia1", "nvidiactl", "nvidia-uvm", "nvidia-uvm-tools", "nvidia-modeset", "nvidia-caps", "nvidia-foo", "sda", "kvm", "nvme0"])
+    mkdirSync(join(dev, n))
+  assert.deepEqual(gpuDevices(dev).map((p) => p.slice(dev.length + 1)),
+    ["dri", "nvidia-caps", "nvidia-modeset", "nvidia-uvm", "nvidia-uvm-tools", "nvidia0", "nvidia1", "nvidiactl"])
+  assert.deepEqual(gpuDevices(join(dev, "missing")), [])
 })

@@ -1051,3 +1051,23 @@ alternative pressure.
 - **Stop.** The estimate reached 17.32% of the month and the driver stopped, as set. Seven forgetting fixes have
   been tested under real pressure (runs 5-12); none beat the current harness on more than one task's luck. Early
   stops, about one trial in twelve in either arm, are now the largest source of noise and the next thing to study.
+
+## HARNESS-19 Staged work, image checks and GPU pass-through on desktop Linux (2026-12-10)
+
+- **Why.** The owner wants the harness to add neural texture compression to a game, both decoding on load and
+  decoding in the shader, on a Linux PC with an NVIDIA or AMD GPU. Runs 5-12 show the model loses its way in long
+  sessions and sometimes stops early, but does well on a short task with a check. So the harness should break a
+  long job into short checked ones, give checks a way to judge pixels, and reach a desktop GPU.
+- **`gm stages PLAN.json`.** One `solve` per stage; a stage that passes is applied and committed before the next;
+  each stage's check also runs the earlier stages' checks; a stopped plan resumes at the stage that failed. Tested
+  on a real git repository with a stand-in for `solve` (order, resume, failure, dirty tree, nothing applied).
+- **`gm image-check REF OUT`.** PSNR, largest channel difference and differing pixels between two images, exiting 1
+  when a limit is missed, for use in checks. Dependency-free PNG (all color types, 8 and 16 bits, all five row
+  filters) and PPM/PGM reading. Cross-checked against ImageMagick: 32.032 dB on a palette image, as ImageMagick
+  reports; identical results for 16-bit PNG, 16-bit PPM and a PNG written with adaptive filters.
+- **`--gpu`.** It needed `/dev/dri` and a Wayland display, which fits this machine but not a desktop PC with
+  NVIDIA's proprietary driver. It now passes `/dev/dri` and NVIDIA's `/dev/nvidia*` nodes, and shares a Wayland
+  socket only when there is one; without it, the sandbox runs headless (offscreen Vulkan, compute, benchmarks). The
+  accelerated-display test still passes here; the NVIDIA path is tested only on a fake `/dev`, not on the hardware.
+- **Not done.** Nothing here has been run on the target PC or with a model. Whether the model can write the shader
+  decoder is open; the stages and checks make a failure visible and resumable, not less likely.

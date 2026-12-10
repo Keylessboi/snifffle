@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { parseArgs, promisify } from "node:util"
 import { openBudget } from "./budget/index.ts"
 import { doctor } from "./doctor.ts"
@@ -47,6 +48,11 @@ const HELP = `gm <command>
                             check a saved patch again without calling any model
   check-checker --repo DIR --verify CMD --good PATCH [--bad PATCH]...
                              test the check on known patches before paying for a model round
+  stages PLAN.json          a large change in checked stages: one solve per stage, each applied and committed before
+                            the next; each stage's check also runs the earlier stages' checks; resumes where it stopped
+  image-check REF OUT [--min-psnr DB] [--max-diff N] [--alpha]
+                            compare two images (PNG or PPM) for a check: PSNR, largest channel difference;
+                            exits 1 when a limit is missed
   trial --tasks FILE.json --model provider/id [--repeats N] [--label TEXT] [--allow-shell] [--research on] [--effort low|high|max] [--no-sandbox]
                  [--team N] [--skills DIR]... [--plugin NAME@X.Y.Z|DIR]... [--profile-file FILE]... [--profile-home DIR]... [--agent NAME]
                              one fixed-model round per task and repeat; no escalation, no patches
@@ -71,7 +77,7 @@ const { values, positionals } = parseArgs({
     good: { type: "string" }, bad: { type: "string", multiple: true },
     "checker-good": { type: "string" }, "checker-bad": { type: "string", multiple: true },
     tasks: { type: "string" }, effort: { type: "string" }, repeats: { type: "string" }, label: { type: "string" },
-    json: { type: "boolean" }, reason: { type: "string" }, limit: { type: "string" }, opencode: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" },
+    json: { type: "boolean" }, "min-psnr": { type: "string" }, "max-diff": { type: "string" }, alpha: { type: "boolean" }, reason: { type: "string" }, limit: { type: "string" }, opencode: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" },
   },
 })
 const [command, ...rest] = positionals
@@ -210,6 +216,38 @@ async function main() {
     } finally {
       runs.close()
     }
+  }
+  if (command === "image-check") {
+    const [ref, out] = rest
+    if (!ref || !out) throw new Error("image-check needs two images: image-check REF OUT")
+    const { compare, readImage } = await import("./god/image.ts")
+    const c = compare(readImage(ref), readImage(out), values.alpha ?? false)
+    const minPsnr = values["min-psnr"] === undefined ? null : Number(values["min-psnr"])
+    const maxDiff = values["max-diff"] === undefined ? null : Number(values["max-diff"])
+    if ((minPsnr !== null && !Number.isFinite(minPsnr)) || (maxDiff !== null && !(maxDiff >= 0))) throw new Error("--min-psnr and --max-diff take numbers")
+    const misses = [
+      ...(minPsnr !== null && c.psnr < minPsnr ? [`PSNR ${c.psnr.toFixed(2)} dB is under ${minPsnr}`] : []),
+      ...(maxDiff !== null && c.maxDiff > maxDiff ? [`largest difference ${c.maxDiff} is over ${maxDiff}`] : []),
+    ]
+    print({ ...c, psnr: Number.isFinite(c.psnr) ? Number(c.psnr.toFixed(3)) : "identical", meanDiff: Number(c.meanDiff.toFixed(4)), pass: !misses.length, misses })
+    process.exitCode = misses.length ? 1 : 0
+    return
+  }
+  if (command === "stages") {
+    const plan = rest[0]
+    if (!plan) throw new Error("stages needs a plan file: stages PLAN.json")
+    const { runStages } = await import("./god/stages.ts")
+    const { realExec } = await import("./improve/pipeline.ts")
+    const self = (args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>((done) => {
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...args], { stdio: ["ignore", "pipe", "inherit"] })
+      let stdout = ""
+      child.stdout.on("data", (d) => { stdout += d })
+      child.on("close", (code) => done({ code: code ?? 1, stdout, stderr: "" }))
+    })
+    const result = await runStages(plan, self, realExec)
+    print(result)
+    process.exitCode = result.failed ? 1 : 0
+    return
   }
   if (command === "verify") {
     if (!values.seed || !values.verify) throw new Error("verify needs --seed PATCH and --verify CMD")
