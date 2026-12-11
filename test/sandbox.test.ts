@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { copyAccessOnly, createProfile, destroyProfile, readAgentLedger, reapProfiles } from "../src/god/profile.ts"
 import { launch, runRound, type Launcher } from "../src/god/runner.ts"
-import { gpuDevices, gpuSocket, parseMount, sandboxAvailable, sandboxCommand } from "../src/god/sandbox.ts"
+import { gpuDevices, gpuSocket, parseMount, sandboxAvailable, sandboxCommand, systemRoots } from "../src/god/sandbox.ts"
 
 process.env.GODMODE_STATE_DIR = mkdtempSync(join(tmpdir(), "gm-state-"))
 const skip = sandboxAvailable() ? false : "bubblewrap or pasta is not available"
@@ -296,4 +296,22 @@ test("--gpu finds Mesa and NVIDIA proprietary device nodes, and nothing else", (
   assert.deepEqual(gpuDevices(dev).map((p) => p.slice(dev.length + 1)),
     ["dri", "nvidia-caps", "nvidia-modeset", "nvidia-uvm", "nvidia-uvm-tools", "nvidia0", "nvidia1", "nvidiactl"])
   assert.deepEqual(gpuDevices(join(dev, "missing")), [])
+})
+
+test("system folders are mirrored as the host lays them out: merged /usr, and NixOS's /nix and /run links", () => {
+  const debian = mkdtempSync(join(tmpdir(), "gm-roots-"))
+  for (const d of ["usr/bin", "usr/lib", "etc"]) mkdirSync(join(debian, d), { recursive: true })
+  symlinkSync("usr/bin", join(debian, "bin")); symlinkSync("usr/lib", join(debian, "lib"))
+  const a = systemRoots(debian)
+  assert.deepEqual(a.base, ["--ro-bind", join(debian, "usr"), "/usr", "--ro-bind", join(debian, "etc"), "/etc", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib"])
+  assert.deepEqual(a.run, [])
+
+  const nixos = mkdtempSync(join(tmpdir(), "gm-roots-"))
+  for (const d of ["usr/bin", "etc", "nix/store/abc-system/sw/bin", "bin", "run"]) mkdirSync(join(nixos, d), { recursive: true })
+  symlinkSync("/nix/store/abc-system", join(nixos, "run/current-system"))
+  symlinkSync("/nix/store/def-graphics", join(nixos, "run/opengl-driver"))
+  const b = systemRoots(nixos)
+  assert.deepEqual(b.base, ["--ro-bind", join(nixos, "usr"), "/usr", "--ro-bind", join(nixos, "etc"), "/etc", "--ro-bind", join(nixos, "nix"), "/nix", "--ro-bind", join(nixos, "bin"), "/bin"])
+  assert.deepEqual(b.run, ["--symlink", "/nix/store/abc-system", "/run/current-system", "--symlink", "/nix/store/def-graphics", "/run/opengl-driver"])
+  assert.throws(() => parseMount(`${nixos}:/nix/store/x`), /may not cover/)
 })

@@ -8,7 +8,7 @@ import { parseArgs, promisify } from "node:util"
 import { openBudget } from "./budget/index.ts"
 import { doctor } from "./doctor.ts"
 import { update } from "./update.ts"
-import { parseMount, sandboxAvailable } from "./god/sandbox.ts"
+import { parseMount, SANDBOX_MISSING, sandboxAvailable } from "./god/sandbox.ts"
 import { solve, type FreeFirst } from "./god/solve.ts"
 import { applyPatch, cleanup, runRound } from "./god/runner.ts"
 import { checkChecker, checkerTable } from "./god/checker.ts"
@@ -251,7 +251,7 @@ async function main() {
   }
   if (command === "verify") {
     if (!values.seed || !values.verify) throw new Error("verify needs --seed PATCH and --verify CMD")
-    if (!values["no-sandbox"] && !sandboxAvailable()) throw new Error("The sandbox needs bubblewrap and pasta (apt install bubblewrap passt).")
+    if (!values["no-sandbox"] && !sandboxAvailable()) throw new Error(SANDBOX_MISSING)
     const repo = values.repo ?? process.cwd()
     // Starting a round also reaps killed runs, whose unmerged spending must reach the ledger.
     const ledger = openBudget({ config: loadConfig() })
@@ -273,7 +273,7 @@ async function main() {
   if (command === "check-checker") {
     if (!values.repo || !values.verify || !values.good)
       throw new Error("check-checker needs --repo DIR --verify CMD --good PATCH")
-    if (!values["no-sandbox"] && !sandboxAvailable()) throw new Error("The sandbox needs bubblewrap and pasta (apt install bubblewrap passt).")
+    if (!values["no-sandbox"] && !sandboxAvailable()) throw new Error(SANDBOX_MISSING)
     const validation = await checkChecker({
       repo: values.repo, verify: values.verify, patches: { good: values.good, bad: values.bad ?? [] },
       timeoutMs: 30 * 60_000, sandbox: !values["no-sandbox"], sandboxReadOnly: values["sandbox-ro"] ?? [],
@@ -298,7 +298,7 @@ async function main() {
       const model: ModelRef = { providerID: providerID as ProviderID, id: id.join("/") }
       await rotation.refresh()
       if (!values["no-sandbox"] && !sandboxAvailable())
-        throw new Error("The sandbox needs bubblewrap and pasta (apt install bubblewrap passt). Install them, or pass --no-sandbox to run verify commands with your full user access.")
+        throw new Error(`${SANDBOX_MISSING} Install them, or pass --no-sandbox to run verify commands with your full user access.`)
       const sandbox = !values["no-sandbox"]
       const efforts = model.id.startsWith("deepseek-v4.1-flash") ? ["low", "high", "max"] : []
       if (values.effort && !efforts.includes(values.effort)) throw new Error(`--effort must be one of: ${efforts.join(", ") || "(this model has no effort variants)"}`)
@@ -375,7 +375,7 @@ async function main() {
       // Anything that executes model-written code is sandboxed unless the user says otherwise.
       const sandbox = !values["no-sandbox"] && Boolean(values["allow-shell"] || values.verify)
       if (sandbox && !sandboxAvailable())
-        throw new Error("The sandbox needs bubblewrap and pasta (apt install bubblewrap passt). Install them, or pass --no-sandbox to run model-written commands with your full user access.")
+        throw new Error(`${SANDBOX_MISSING} Install them, or pass --no-sandbox to run model-written commands with your full user access.`)
       const taskCap = values["task-cap"] === undefined ? undefined : Number(values["task-cap"])
       if (taskCap !== undefined && !(taskCap > 0 && taskCap <= 100)) throw new Error("--task-cap is a percent of the monthly allowance, above 0")
       const team = values.team === undefined ? 0 : Number(values.team)

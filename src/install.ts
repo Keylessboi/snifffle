@@ -66,7 +66,9 @@ const unitQuote = (value: string) => `"${value.replaceAll("%", "%%").replaceAll(
 
 /** Daily probing of new or changed free models. Without it, new releases are listed but never qualified. */
 export function writeTimerUnits(dir = unitDir(), limit = 3): string[] {
-  const path = `${join(homedir(), ".local", "bin")}:${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`
+  // NixOS keeps system programs under /run; the folders that do not exist are left out.
+  const system = ["/usr/local/bin", "/usr/bin", "/bin", "/run/wrappers/bin", "/run/current-system/sw/bin"].filter((p) => p.startsWith("/usr") || p === "/bin" || existsSync(p))
+  const path = [join(homedir(), ".local", "bin"), dirname(process.execPath), ...system].join(":")
   const files: Record<string, string> = {
     "godmode-rotate.service": `# installed by deepseek-god-mode
 [Unit]

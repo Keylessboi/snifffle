@@ -2,7 +2,7 @@
 // (no home folder, no sudo through no_new_privs, no service sockets) and, for agents, inside a pasta
 // network namespace that reaches the internet but nothing listening on this machine.
 import { execFileSync } from "node:child_process"
-import { existsSync, readdirSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -37,7 +37,7 @@ export function parseMount(value: string, home = homedir()): Mount {
   const normal = resolve(target)
   // Never over the harness, the home folder or the system roots the isolation depends on.
   if (normal === "/" || ["/usr", "/etc", "/proc", "/dev", "/tmp", "/run", "/var", "/home", "/bin", "/lib", "/sbin", "/lib64"].includes(normal)
-    || [home, projectRoot, "/proc", "/dev", "/run", "/etc"].some((p) => normal === p || normal.startsWith(`${p}/`)))
+    || [home, projectRoot, "/proc", "/dev", "/run", "/etc", "/nix"].some((p) => normal === p || normal.startsWith(`${p}/`)))
     throw new Error(`--mount may not cover ${normal}`)
   if (!existsSync(source)) throw new Error(`Mount source does not exist: ${source}`)
   return { source: realpathSync(source), target: normal }
@@ -73,21 +73,52 @@ const works = (command: string, args: string[]) => {
   try { execFileSync(command, args, { stdio: "ignore", timeout: 30_000 }); return true } catch { return false }
 }
 
-export const sandboxAvailable = () =>
-  works("bwrap", ["--unshare-user", "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/lib", "/lib", "/usr/bin/true"])
-  && works("pasta", [...PASTA, "/usr/bin/true"])
+/** Shown when bubblewrap or pasta is missing; the package names are the same on most distributions. */
+export const SANDBOX_MISSING = "The sandbox needs bubblewrap and pasta (packages bubblewrap and passt)."
+
+const kind = (path: string) => {
+  try { const s = lstatSync(path); return s.isSymbolicLink() ? "link" : s.isDirectory() ? "dir" : "other" } catch { return "none" }
+}
+
+/**
+ * The host's system folders, read-only, as bubblewrap arguments. Merged-/usr systems (Debian, Fedora, Arch) link
+ * /bin and /lib into /usr; NixOS keeps programs in /nix/store, reached through real /bin and /usr/bin folders and
+ * links under /run (current-system, and opengl-driver for graphics drivers). Each folder is mirrored as it is.
+ * `run` lists the /run links, which must come after /run is replaced with an empty folder.
+ */
+export function systemRoots(root = "/"): { base: string[]; run: string[] } {
+  const host = (path: string) => join(root, path)
+  const base: string[] = []
+  for (const path of ["/usr", "/etc", "/nix"]) if (kind(host(path)) === "dir") base.push("--ro-bind", host(path), path)
+  for (const path of ["/bin", "/sbin", "/lib", "/lib64"]) {
+    const k = kind(host(path))
+    if (k === "link") base.push("--symlink", readlinkSync(host(path)), path)
+    else if (k === "dir") base.push("--ro-bind", host(path), path)
+  }
+  const run: string[] = []
+  for (const path of ["/run/current-system", "/run/opengl-driver", "/run/opengl-driver-32"])
+    if (kind(host(path)) === "link") run.push("--symlink", readlinkSync(host(path)), path)
+  return { base, run }
+}
+
+export const sandboxAvailable = () => {
+  const { base, run } = systemRoots()
+  return works("bwrap", ["--unshare-user", ...base, "--tmpfs", "/run", ...run, "/bin/sh", "-c", ":"])
+    && works("pasta", [...PASTA, "/bin/sh", "-c", ":"])
+}
 
 const SAFE_ENV = /^(PATH|LANG|LC_\w+|TERM|GODMODE_(BOARD|ACTOR|PROFILE|TASK_CAP_USD|TASK_SINCE)|XDG_(CONFIG|DATA|STATE|CACHE)_HOME|OPENCODE_DISABLE_AUTOUPDATE)$/
 
 export function sandboxCommand(spec: SandboxSpec, command: string, args: string[], env: NodeJS.ProcessEnv, home = homedir()): [string, string[]] {
+  const roots = systemRoots()
   const bwrap: string[] = [
     "--die-with-parent", "--unshare-user", "--unshare-pid", "--unshare-ipc", "--new-session",
     // Under pasta, bwrap starts as namespace root. With capabilities kept, the process could simply
     // remount any read-only bind as writable, so drop them all and forbid regaining them in a nested namespace.
     "--uid", "1000", "--gid", "1000", "--cap-drop", "ALL", "--disable-userns",
-    "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc",
-    "--symlink", "usr/bin", "/bin", "--symlink", "usr/sbin", "/sbin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
-    "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", "/var", "--tmpfs", "/home", "--dir", home,
+    ...roots.base,
+    "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run", ...roots.run,
+    "--tmpfs", "/var", "--tmpfs", "/home", "--dir", home,
   ]
   if (spec.kind === "verify") bwrap.push("--unshare-net")
   else if (existsSync("/etc/resolv.conf")) {

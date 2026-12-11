@@ -1072,3 +1072,16 @@ alternative pressure.
   accelerated-display test still passes here; the NVIDIA path is tested only on a fake `/dev`, not on the hardware.
 - **Not done.** Nothing here has been run on the target PC or with a model. Whether the model can write hard
   shader code is open; the stages and checks make a failure visible and resumable, not less likely.
+
+## HARNESS-20 The sandbox on NixOS (2026-12-10)
+- **Why.** The sandbox mounted `/usr` and linked `/bin` and `/lib` into it, as Debian, Fedora and Arch lay them out.
+  NixOS keeps programs in `/nix/store`, reached through a real `/bin` and links under `/run`
+  (`current-system`, and `opengl-driver` for graphics drivers), so there the availability probe failed
+  (`/usr/bin/true` does not exist) and nothing could run sandboxed.
+- **Change.** `systemRoots()` mirrors the host's system folders as they are: real folders bound read-only, links
+  recreated, `/nix` bound when present, the `/run` links recreated after `/run` is emptied. The probe runs
+  `/bin/sh`, present on both layouts. `--mount` may not cover `/nix`. The missing-sandbox message names the
+  packages instead of one distribution's command, and the daily timer's PATH adds NixOS's program folders when
+  they exist.
+- **Checks.** A test builds both layouts in a temporary folder and checks the arguments; the real sandbox tests
+  still pass on this Debian host (213/213). Not yet run on a NixOS host.
